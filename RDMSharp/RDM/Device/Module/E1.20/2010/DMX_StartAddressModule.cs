@@ -21,6 +21,9 @@ public sealed class DMX_StartAddressModule : AbstractParameterIDModule
             object res;
             if (ParentDevice.GetAllParameterValues().TryGetValue(ERDM_Parameter.DMX_START_ADDRESS, out res))
                 return (ushort?)res;
+            // a remote device that did not answer yet: unknown, not 0
+            if (ParentRemoteDevice is not null)
+                return null;
             return _dmxAddress;
         }
         set
