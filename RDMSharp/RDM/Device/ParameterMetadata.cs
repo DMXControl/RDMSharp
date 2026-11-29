@@ -1,6 +1,8 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
 
 namespace RDMSharp.RDM.Device;
 
@@ -53,6 +55,20 @@ public class ParameterMetadata : INotifyPropertyChanged
     public ParameterMetadata(ERDM_Parameter parameter)
     {
         Parameter = parameter;
+    }
+
+    private readonly ConcurrentDictionary<EParameterAnomaly, ParameterAnomaly> anomalies = new();
+    /// <summary>What the device (a device model: its devices) does with this parameter that is not as the standard says.</summary>
+    public IReadOnlyCollection<ParameterAnomaly> Anomalies => anomalies.Values.OrderBy(a => a.Kind).ToArray();
+    public event EventHandler<ParameterAnomaly> AnomalyReported;
+
+    internal ParameterAnomaly ReportAnomaly(EParameterAnomaly kind, UID uid, string detail)
+    {
+        var anomaly = anomalies.GetOrAdd(kind, k => new ParameterAnomaly(Parameter, k));
+        anomaly.Add(uid, detail);
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Anomalies)));
+        AnomalyReported?.Invoke(this, anomaly);
+        return anomaly;
     }
 
     internal void AddPeerToPeerProcess(PeerToPeerProcess process)

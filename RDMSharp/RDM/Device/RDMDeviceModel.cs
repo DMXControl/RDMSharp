@@ -157,6 +157,39 @@ public sealed class RDMDeviceModel : AbstractRDMCache, IRDMDeviceModel
     {
         return this.supportedParameters.Where(sp => sp.Value.IsSupported && sp.Value.IsSilent && ((ushort)sp.Value.Parameter > 0x000F)).Select(sp => sp.Value).OrderBy(p => p.Parameter).ToArray().AsReadOnly();
     }
+    /// <summary>
+    /// Everything the devices of the model (and the model itself) did with a parameter that is not as the standard says, per parameter and kind
+    /// (see <see cref="EParameterAnomaly"/>).
+    /// </summary>
+    public IReadOnlyList<ParameterAnomaly> GetAnomalies()
+        => this.parameterMetadataBag.Values.SelectMany(m => m.Anomalies).OrderBy(a => a.Parameter).ThenBy(a => a.Kind).ToList().AsReadOnly();
+
+    /// <summary>A device of the model (or the model) reported an anomaly.</summary>
+    public event EventHandler<ParameterAnomaly> AnomalyReported;
+
+    /// <summary>A device of the model reports what it found (it keeps it in its own <see cref="ParameterMetadata"/> too).</summary>
+    internal void ReportAnomaly(ERDM_Parameter parameter, EParameterAnomaly kind, UID uid, string detail)
+        => reportAnomaly(parameter, kind, uid, detail);
+
+    protected internal override void reportAnomaly(ERDM_Parameter parameter, EParameterAnomaly kind, UID uid, string detail)
+    {
+        base.reportAnomaly(parameter, kind, uid, detail);
+        if (this.parameterMetadataBag.TryGetValue(parameter, out var metadata) && metadata.Anomalies.FirstOrDefault(a => a.Kind == kind) is ParameterAnomaly anomaly)
+            AnomalyReported?.InvokeFailSafe(this, anomaly);
+    }
+
+    /// <summary>What the devices list in SUPPORTED_PARAMETERS (the supported parameters also hold what RDMSharp adds itself, e.g. METADATA_JSON).</summary>
+    private readonly ConcurrentDictionary<ERDM_Parameter, byte> listedParameters = new();
+
+    /// <summary>The parameters every device has to support (ANSI E1.20), listed or not.</summary>
+    private static readonly HashSet<ERDM_Parameter> requiredParameters = new()
+    {
+        ERDM_Parameter.DEVICE_INFO, ERDM_Parameter.SUPPORTED_PARAMETERS, ERDM_Parameter.SOFTWARE_VERSION_LABEL, ERDM_Parameter.IDENTIFY_DEVICE,
+    };
+
+    /// <summary>Listed by the devices in SUPPORTED_PARAMETERS or required by the standard: an UNKNOWN_PID for it is not as the standard says.</summary>
+    protected internal override bool isListedOrRequired(ERDM_Parameter parameter) => listedParameters.ContainsKey(parameter) || requiredParameters.Contains(parameter);
+
     internal void ReportSilent(ERDM_Parameter parameter, UID uid)
     {
         if (this.supportedParameters is not null && this.supportedParameters.TryGetValue(parameter, out SupportedParameterMetadata supportedParameterMetadata))
@@ -349,6 +382,7 @@ public sealed class RDMDeviceModel : AbstractRDMCache, IRDMDeviceModel
         {
             foreach (var para in parameters)
             {
+                listedParameters.TryAdd(para, 0);
                 if (!this.supportedParameters.TryGetValue(para, out _))
                     if (ExtensionsManager.Instance.TryGetSupportedParameterMetadata(this.Manufacturer, para, out SupportedParameterMetadata supportedParameterMetadata))
                         supportedParameters.TryAdd(para, supportedParameterMetadata);

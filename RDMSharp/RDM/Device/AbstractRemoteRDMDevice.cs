@@ -479,6 +479,7 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
             // (see SupportedParameterMetadata.IsSilent).
             unanswered.IsSilent = true;
             deviceModel?.ReportSilent(parameter, UID);
+            reportAnomaly(parameter, EParameterAnomaly.Silent, UID, "no answer (no NACK), the device answers everything else");
             Logger?.LogInformation($"{UID}: {parameter} got no answer, the device answers everything else: it ignores the parameter");
         }
         else if (unanswered.Attempts >= MAX_ATTEMPTS_OF_AN_ENTRY)
@@ -729,6 +730,7 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
                     if (Last5AreEquals(backlog))
                     {
                         Logger?.LogTrace(task.Exception, $"Queue Parameter Returned five times the same MessageCount({mc}), probably bad Firmware from Manufacturer");
+                        reportAnomaly(ERDM_Parameter.QUEUED_MESSAGE, EParameterAnomaly.QueuedMessageCounterStuck, UID, $"message count stays {mc}");
                         return;
                     }
                 }
@@ -883,6 +885,14 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
         LastSeen = DateTime.UtcNow;
         UpdateParameterUpdatedBag(e.Parameter, e.Index);
     }
+    protected internal override void reportAnomaly(ERDM_Parameter parameter, EParameterAnomaly kind, UID uid, string detail)
+    {
+        base.reportAnomaly(parameter, kind, uid, detail);
+        deviceModel?.ReportAnomaly(parameter, kind, uid, detail);
+    }
+
+    protected internal override bool isListedOrRequired(ERDM_Parameter parameter) => deviceModel?.isListedOrRequired(parameter) ?? false;
+
     private void UpdateParameterUpdatedBag(ERDM_Parameter parameter, object index)
     {
         if (!Constants.BLUEPRINT_MODEL_PARAMETERS.Contains(parameter) && !Constants.BLUEPRINT_MODEL_PERSONALITY_PARAMETERS.Contains(parameter))

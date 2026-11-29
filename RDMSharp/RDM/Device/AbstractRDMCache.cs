@@ -237,6 +237,7 @@ public abstract class AbstractRDMCache : IDisposable
         await ptpProcess?.Run();
         try
         {
+            detectAnomalies(ptpProcess);
             if (ptpProcess.TimedOut)
                 await OnProcessTimedOut(ptpProcess);
             else if (ptpProcess.State == EPeerToPeerProcessState.Finished || ptpProcess.NackReason.HasValue)
@@ -247,6 +248,38 @@ public abstract class AbstractRDMCache : IDisposable
             Logger?.LogError(e);
         }
     }
+
+    /// <summary>
+    /// Documents what is not as the standard says (see <see cref="EParameterAnomaly"/>): in the <see cref="ParameterMetadata"/> of the parameter;
+    /// a device also tells its model, which collects it for all its devices.
+    /// </summary>
+    protected internal virtual void reportAnomaly(ERDM_Parameter parameter, EParameterAnomaly kind, UID uid, string detail)
+    {
+        try
+        {
+            tryAddParameterMetadata(parameter);
+            parameterMetadataBag[parameter].ReportAnomaly(kind, uid, detail);
+        }
+        catch (Exception e)
+        {
+            Logger?.LogError(e);
+        }
+    }
+
+    private void detectAnomalies(PeerToPeerProcess process)
+    {
+        var pid = process.ParameterBag.PID;
+        if (process.ResponseRepairNote is not null)
+            reportAnomaly(pid, EParameterAnomaly.FaultyPayloadRepaired, process.UID, process.ResponseRepairNote);
+        if (process.ResponseIgnoredReason is not null)
+            reportAnomaly(pid, EParameterAnomaly.FaultyPayloadIgnored, process.UID, process.ResponseIgnoredReason);
+        // QUEUED_MESSAGE and STATUS_MESSAGES may be unknown to a device (they are optional); a probe of a PID nobody listed is not asked here
+        if (process.NackReason == ERDM_NackReason.UNKNOWN_PID && pid != ERDM_Parameter.QUEUED_MESSAGE && pid != ERDM_Parameter.STATUS_MESSAGES && isListedOrRequired(pid))
+            reportAnomaly(pid, EParameterAnomaly.UnknownPid, process.UID, $"{process.Command}: NACK UNKNOWN_PID");
+    }
+
+    /// <summary>The device lists the parameter or the standard requires it: an UNKNOWN_PID for it is an anomaly.</summary>
+    protected internal virtual bool isListedOrRequired(ERDM_Parameter parameter) => false;
 
     /// <summary>
     /// A request got no answer at all. It says nothing about the parameter yet: the device can ignore a parameter it does not support
@@ -413,6 +446,14 @@ public abstract class AbstractRDMCache : IDisposable
                             object max = intType.GetMaximum();
                             object count = Convert.ChangeType(0, i.GetType());
                             object dataOutOfRangeMin = Convert.ChangeType(2, i.GetType());
+                            bool anyAnswered = false;
+                            var otherNacks = new List<string>();
+                            void reportWrongNacks()
+                            {
+                                if (anyAnswered && otherNacks.Count > 0)
+                                    reportAnomaly(parameterBag.PID, EParameterAnomaly.WrongNackForMissingIndex, uid,
+                                        $"{string.Join(", ", otherNacks.Take(3))}{(otherNacks.Count > 3 ? ", …" : string.Empty)} instead of DATA_OUT_OF_RANGE");
+                            }
                             while (comparable_dependecyValue.CompareTo(count) > 0)
                             {
                                 if (!intType.IsInRange(i))
@@ -429,15 +470,23 @@ public abstract class AbstractRDMCache : IDisposable
                                 // for CURVE_DESCRIPTION 4..255, the probe asked all 255 and blocked the device for 25 s); a timeout is no answer
                                 if (ptpProcess.State == EPeerToPeerProcessState.Failed && !ptpProcess.TimedOut)
                                 {
+                                    if (ptpProcess.NackReason is ERDM_NackReason reason && reason != ERDM_NackReason.DATA_OUT_OF_RANGE)
+                                        otherNacks.Add($"index {i}: {reason}");
                                     if (((IComparable)dataOutOfRangeMin).CompareTo(i) < 0)
+                                    {
+                                        reportWrongNacks();
                                         return new RequestResult(ptpProcess);
+                                    }
                                 }
+                                else if (ptpProcess.State == EPeerToPeerProcessState.Finished)
+                                    anyAnswered = true;
                                 if (!ptpProcess.ResponsePayloadObject.IsUnset)
                                     updateParameterValuesDataTreeBranch(new ParameterDataCacheBag(ptpProcess.ParameterBag.PID, i), ptpProcess.ResponsePayloadObject);
 
                                 i = intType.IncrementJumpRange(i);
                                 count = intType.Increment(count);
                             }
+                            reportWrongNacks();
                         }
                         else
                         {

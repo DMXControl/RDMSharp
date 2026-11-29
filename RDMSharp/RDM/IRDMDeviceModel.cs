@@ -15,6 +15,8 @@ public interface IRDMDeviceModel : IDisposable
     IReadOnlyCollection<SupportedParameterMetadata> GetSupportedNonBlueprintParameters();
     IReadOnlyCollection<SupportedParameterMetadata> GetKnownNotSupportedParameters();
     IReadOnlyCollection<RDMSensorDefinition> GetSensorDefinitions();
+    /// <summary>What the devices of the model do that is not as the standard says, collected per parameter and kind.</summary>
+    IReadOnlyList<ParameterAnomaly> GetAnomalies();
     IReadOnlyDictionary<ERDM_Parameter, object> ParameterValues { get; }
 
     event EventHandler Initialized;

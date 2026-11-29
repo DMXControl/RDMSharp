@@ -1,4 +1,4 @@
-using RDMSharp.Metadata;
+﻿using RDMSharp.Metadata;
 
 namespace RDMSharpTests.Metadata;
 
@@ -71,6 +71,8 @@ public class TestPeerToPeerProcessFaultyResponse
             Assert.That(process.State, Is.EqualTo(PeerToPeerProcess.EPeerToPeerProcessState.Finished));
             Assert.That(process.Exception, Is.Null);
             Assert.That(process.ResponsePayloadObject.IsUnset, Is.True, "a response that does not fit the define must not be parsed");
+            Assert.That(process.ResponseIgnoredReason, Is.Not.Null, "why it was ignored is kept (documented as an anomaly)");
+            Assert.That(process.ResponseRepairNote, Is.Null);
         }
     }
 
@@ -96,6 +98,8 @@ public class TestPeerToPeerProcessFaultyResponse
         {
             Assert.That(process.State, Is.EqualTo(PeerToPeerProcess.EPeerToPeerProcessState.Finished));
             Assert.That(process.ResponsePayloadObject.IsUnset, Is.False, "the empty ACK is taken as 'no responders'");
+            Assert.That(process.ResponseRepairNote, Is.Not.Null, "what was completed is kept (documented as an anomaly)");
+            Assert.That(process.ResponseIgnoredReason, Is.Null);
             var responders = process.ResponsePayloadObject.ParsedObject as RDMSharp.PayloadObject.GetEndpointRespondersResponse;
             Assert.That(responders, Is.Not.Null);
             Assert.That(responders!.EndpointId, Is.EqualTo((ushort)3), "the endpoint is the requested one");

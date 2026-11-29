@@ -89,6 +89,10 @@ public class PeerToPeerProcess : INotifyPropertyChanged
     /// A device that does not answer can be a device that ignores a parameter it does not support, or a device that is too busy to answer.
     /// </summary>
     public bool TimedOut { get; private set; }
+    /// <summary>The Parameter Data of the answer did not fit the define and was completed: what was completed; otherwise <c>null</c>.</summary>
+    public string ResponseRepairNote { get; private set; }
+    /// <summary>The Parameter Data of the answer did not fit the define and was ignored: why; otherwise <c>null</c>.</summary>
+    public string ResponseIgnoredReason { get; private set; }
 
     /// <summary>
     /// The index of the request (the value of its first field, e.g. the id of a sensor), null if the request has no Parameter Data.
@@ -279,10 +283,14 @@ public class PeerToPeerProcess : INotifyPropertyChanged
                                 && MetadataFactory.ValidatePayload(Define, commandResponse, repaired, out _) == EPayloadValidation.Valid)
                             {
                                 Logger?.LogDebug($"Response of {UID} SubDevice: {SubDevice} Parameter: {ParameterBag.PID} ({Command}) is faulty ({reason}): {note}");
+                                ResponseRepairNote = $"{reason}: {note}";
                                 ResponsePayloadObject = MetadataFactory.ParseDataToPayload(Define, commandResponse, repaired);
                             }
                             else
+                            {
                                 Logger?.LogWarning($"Response of {UID} SubDevice: {SubDevice} Parameter: {ParameterBag.PID} ({Command}) is ignored: {reason}");
+                                ResponseIgnoredReason = reason;
+                            }
                         }
                         State = EPeerToPeerProcessState.Finished;
 
