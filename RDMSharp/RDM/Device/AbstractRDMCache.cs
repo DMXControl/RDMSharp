@@ -424,7 +424,10 @@ public abstract class AbstractRDMCache : IDisposable
                                 DataTreeBranch dataTreeBranch = new DataTreeBranch(new DataTree(name, 0, i));
                                 PeerToPeerProcess ptpProcess = new PeerToPeerProcess(ERDM_Command.GET_COMMAND, uid, subDevice, parameterBag, dataTreeBranch);
                                 await runPeerToPeerProcess(ptpProcess);
-                                if (ptpProcess.State == EPeerToPeerProcessState.Failed && !ptpProcess.TimedOut && (ptpProcess.NackReason == ERDM_NackReason.DATA_OUT_OF_RANGE || ptpProcess.NackReason == ERDM_NackReason.UNKNOWN_PID || ptpProcess.NackReason is null))
+                                // a NACK past the first indexes is the end of the list, whatever its reason: devices answer an index they
+                                // do not have with DATA_OUT_OF_RANGE as the standard says, but also with others (GLP FR-1: UNSUPPORTED_COMMAND_CLASS
+                                // for CURVE_DESCRIPTION 4..255, the probe asked all 255 and blocked the device for 25 s); a timeout is no answer
+                                if (ptpProcess.State == EPeerToPeerProcessState.Failed && !ptpProcess.TimedOut)
                                 {
                                     if (((IComparable)dataOutOfRangeMin).CompareTo(i) < 0)
                                         return new RequestResult(ptpProcess);
