@@ -496,6 +496,23 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
         // The answer of any device withdraws what was reported about the parameter, not only the one of the device that reported it:
         // a parameter that is answered is not ignored.
         deviceModel?.ReportAnswered(parameter);
+
+        if (parameter == ERDM_Parameter.SENSOR_VALUE && process.ResponsePayloadObject.ParsedObject is RDMSensorValue sensorValue)
+            updateSensor(sensorValue);
+    }
+
+    /// <summary>
+    /// A sensor value that was read: given to its sensor every time, also when it is the same as before. The cache raises its value events only
+    /// for a change; a sensor that shows the same temperature for minutes is still read (a chart gets its points, the time of the last reading is right).
+    /// </summary>
+    private void updateSensor(RDMSensorValue sensorValue)
+    {
+        if (sensorValue.SensorId == byte.MaxValue) // the answer to "all sensors" (broadcast), as the standard says: no sensor of its own
+            return;
+        var sensor = sensors.GetOrAdd(sensorValue.SensorId, (a) => new Sensor(a));
+        if (deviceModel?.GetSensorDefinitions()?.FirstOrDefault(a => a.SensorId == sensorValue.SensorId) is RDMSensorDefinition sd)
+            sensor.UpdateDescription(sd);
+        sensor.UpdateValue(sensorValue);
     }
     private bool isParked(ERDM_Parameter parameter, object index)
     {
@@ -840,12 +857,7 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
                             await getPersonalityModelAndCollectAllParameters(personality.CurrentPersonality);
                     }
                     break;
-                case ERDM_Parameter.SENSOR_VALUE when e.Value is RDMSensorValue sensorValue:
-                    var sensor = sensors.GetOrAdd(sensorValue.SensorId, (a) => new Sensor(a));
-                    if (deviceModel.GetSensorDefinitions()?.FirstOrDefault(a => a.SensorId == sensorValue.SensorId) is RDMSensorDefinition sd)
-                        sensor.UpdateDescription(sd);
-                    sensor.UpdateValue(sensorValue);
-                    break;
+                // SENSOR_VALUE: every answer goes to its sensor (see OnProcessAnswered), not only a changed value
             }
         }
         catch (Exception ex)
@@ -867,12 +879,7 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
                     if (DeviceModel.IsInitialized)
                         await getPersonalityModelAndCollectAllParameters();
                     break;
-                case ERDM_Parameter.SENSOR_VALUE when e.NewValue is RDMSensorValue sensorValue:
-                    if (sensorValue.SensorId == byte.MaxValue) //Ignore Broadcast as in Spec.
-                        break;
-                    var sensor = sensors.GetOrAdd(sensorValue.SensorId, (a) => new Sensor(a));
-                    sensor.UpdateValue(sensorValue);
-                    break;
+                // SENSOR_VALUE: every answer goes to its sensor (see OnProcessAnswered), not only a changed value
             }
         }
         catch (Exception ex)

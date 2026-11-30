@@ -1,4 +1,4 @@
-using RDMSharp.Metadata;
+﻿using RDMSharp.Metadata;
 using RDMSharp.PayloadObject;
 using RDMSharp.RDM.Device.Module;
 using RDMSharpTests.Devices.Mock;
@@ -209,6 +209,32 @@ public class TestRDMSendReceive
             Assert.That(slots.Add(slotBlue), Is.True);
             Assert.That(slots.Add(slotBlue), Is.False);
             Assert.That(slots, Does.Contain(slotBlue));
+        }
+    }
+
+    /// <summary>
+    /// A sensor value that is read again without a change still reaches the sensor (SensorUpdated): the cache raises its value events only for
+    /// a change, a chart of a sensor with a steady value got no points (seen with the GLP FR-1).
+    /// </summary>
+    [Test, CancelAfter(15000)]
+    public async Task TestDevice1SensorReadAgainWithoutChange()
+    {
+        while (remote!.Sensors.Count < generated!.Sensors.Count)
+            await Task.Delay(50);
+        var sensor = remote.Sensors[0];
+        int updates = 0;
+        sensor.SensorUpdated += (_, _) => Interlocked.Increment(ref updates);
+        short value = sensor.PresentValue;
+
+        // the generated device keeps its value, the remote device reads it again and again (test speed: every 250 ms)
+        var until = DateTime.UtcNow.AddSeconds(5);
+        while (Volatile.Read(ref updates) < 2 && DateTime.UtcNow < until)
+            await Task.Delay(50);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Volatile.Read(ref updates), Is.GreaterThanOrEqualTo(2), "every reading reaches the sensor, also the same value");
+            Assert.That(sensor.PresentValue, Is.EqualTo(value));
         }
     }
 
