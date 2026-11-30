@@ -57,6 +57,57 @@ public class ParameterMetadata : INotifyPropertyChanged
         Parameter = parameter;
     }
 
+    #region How the requests ended
+    private int answeredCount;
+    private int timedOutCount;
+    private int failedCount;
+    private readonly ConcurrentDictionary<ERDM_NackReason, int> nackCounts = new();
+
+    /// <summary>Requests answered with an ACK (the parameter works).</summary>
+    public int AnsweredCount => answeredCount;
+    /// <summary>Requests without any answer.</summary>
+    public int TimedOutCount => timedOutCount;
+    /// <summary>Requests answered with a NACK, by its reason (e.g. UNKNOWN_PID: the device does not know the parameter).</summary>
+    public IReadOnlyDictionary<ERDM_NackReason, int> NackCounts => nackCounts;
+    /// <summary>Requests that failed otherwise (e.g. an answer that could not be read).</summary>
+    public int FailedCount => failedCount;
+    /// <summary>How the last request ended.</summary>
+    public EParameterRequestOutcome LastOutcome { get; private set; }
+    /// <summary>The reason of the last NACK (with <see cref="LastOutcome"/> <see cref="EParameterRequestOutcome.Nack"/>).</summary>
+    public ERDM_NackReason? LastNackReason { get; private set; }
+    public DateTime? LastOutcomeTime { get; private set; }
+
+    /// <summary>Counts how a request of the parameter ended (called when it is done).</summary>
+    internal void RecordOutcome(PeerToPeerProcess process)
+    {
+        EParameterRequestOutcome outcome;
+        if (process.NackReason is ERDM_NackReason reason)
+        {
+            nackCounts.AddOrUpdate(reason, 1, (_, n) => n + 1);
+            LastNackReason = reason;
+            outcome = EParameterRequestOutcome.Nack;
+        }
+        else if (process.TimedOut)
+        {
+            System.Threading.Interlocked.Increment(ref timedOutCount);
+            outcome = EParameterRequestOutcome.TimedOut;
+        }
+        else if (process.State == PeerToPeerProcess.EPeerToPeerProcessState.Finished)
+        {
+            System.Threading.Interlocked.Increment(ref answeredCount);
+            outcome = EParameterRequestOutcome.Answered;
+        }
+        else
+        {
+            System.Threading.Interlocked.Increment(ref failedCount);
+            outcome = EParameterRequestOutcome.Failed;
+        }
+        LastOutcome = outcome;
+        LastOutcomeTime = DateTime.Now;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LastOutcome)));
+    }
+    #endregion
+
     private readonly ConcurrentDictionary<EParameterAnomaly, ParameterAnomaly> anomalies = new();
     /// <summary>What the device (a device model: its devices) does with this parameter that is not as the standard says.</summary>
     public IReadOnlyCollection<ParameterAnomaly> Anomalies => anomalies.Values.OrderBy(a => a.Kind).ToArray();
@@ -112,6 +163,21 @@ public class ParameterMetadata : INotifyPropertyChanged
         }
     }
 }
+/// <summary>How a request of a parameter ended.</summary>
+public enum EParameterRequestOutcome : byte
+{
+    /// <summary>Not asked for so far.</summary>
+    None,
+    /// <summary>An ACK.</summary>
+    Answered,
+    /// <summary>A NACK (see <see cref="ParameterMetadata.LastNackReason"/>).</summary>
+    Nack,
+    /// <summary>No answer at all.</summary>
+    TimedOut,
+    /// <summary>Failed otherwise (e.g. an answer that could not be read).</summary>
+    Failed,
+}
+
 public enum EQueuedParameterCapabilitiesStatus : byte
 {
     Unknown = 0b00000000,

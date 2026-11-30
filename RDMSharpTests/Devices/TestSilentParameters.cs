@@ -133,6 +133,11 @@ public class TestSilentParameters
         {
             Assert.That(remote1.GetAllParameterValues(), Does.Not.ContainKey(ERDM_Parameter.IDENTIFY_DEVICE));
             Assert.That(isSilent(remote1, ERDM_Parameter.IDENTIFY_DEVICE), Is.False, "one device is not enough, it can be too busy");
+            // the metadata of the device counts a request without any answer
+            var metadata = remote1.ParameterMetadataBag[ERDM_Parameter.IDENTIFY_DEVICE];
+            Assert.That(metadata.TimedOutCount, Is.GreaterThanOrEqualTo(1));
+            Assert.That(metadata.AnsweredCount, Is.Zero);
+            Assert.That(metadata.LastOutcome, Is.EqualTo(RDMSharp.RDM.Device.EParameterRequestOutcome.TimedOut));
         }
 
         using MockDevice remote2 = new MockDevice(uid2);

@@ -190,6 +190,12 @@ public sealed class RDMDeviceModel : AbstractRDMCache, IRDMDeviceModel
     /// <summary>Listed by the devices in SUPPORTED_PARAMETERS or required by the standard: an UNKNOWN_PID for it is not as the standard says.</summary>
     protected internal override bool isListedOrRequired(ERDM_Parameter parameter) => listedParameters.ContainsKey(parameter) || requiredParameters.Contains(parameter);
 
+    /// <summary>
+    /// The devices of the model list <paramref name="parameter"/> in SUPPORTED_PARAMETERS, or the standard requires it. A parameter that
+    /// is neither, and that a device does not know (UNKNOWN_PID, no answer), was only tried: the device does nothing wrong.
+    /// </summary>
+    public bool IsListedOrRequired(ERDM_Parameter parameter) => isListedOrRequired(parameter);
+
     internal void ReportSilent(ERDM_Parameter parameter, UID uid)
     {
         if (this.supportedParameters is not null && this.supportedParameters.TryGetValue(parameter, out SupportedParameterMetadata supportedParameterMetadata))

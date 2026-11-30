@@ -499,7 +499,178 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
 
         if (parameter == ERDM_Parameter.SENSOR_VALUE && process.ResponsePayloadObject.ParsedObject is RDMSensorValue sensorValue)
             updateSensor(sensorValue);
+
+        if (process.Command == ERDM_Command.SET_COMMAND && process.State == PeerToPeerProcess.EPeerToPeerProcessState.Finished && !process.NackReason.HasValue)
+            afterSet(parameter);
+
+        if (process.NackReason == ERDM_NackReason.UNKNOWN_PID)
+            removeModulesNotSupported(parameter);
     }
+
+    /// <summary>
+    /// The modules are created from SUPPORTED_PARAMETERS before the device answered their parameters. A device can list a parameter
+    /// and still answer it with UNKNOWN_PID (the model then takes it as not supported, see <see cref="SupportedParameterMetadata.HandleNack"/>):
+    /// a module none of whose parameters the device supports is taken away again (e.g. FACTORY_DEFAULTS of a device that lists it,
+    /// but does not know it). A module that still has a supported parameter stays (e.g. the sensors without RECORD_SENSORS).
+    /// </summary>
+    private void removeModulesNotSupported(ERDM_Parameter parameter)
+    {
+        var supported = this.DeviceModel?.GetSupportedParameters()?.Select(spm => spm.Parameter).ToHashSet();
+        if (supported is null || supported.Contains(parameter))
+            return; // the model did not take it as not supported (e.g. not listed at all)
+        List<IParameterIDModule> removed;
+        lock (_modulesLock)
+        {
+            removed = this._modules.OfType<IParameterIDModule>()
+                .Where(m => m.SupportedParameters.Contains(parameter) && !m.SupportedParameters.Any(supported.Contains))
+                .ToList();
+            foreach (var module in removed)
+                this._modules.Remove(module);
+        }
+        if (removed.Count == 0)
+            return;
+        Logger?.LogDebug($"{UID} SubDevice: {Subdevice}: {parameter} answered with UNKNOWN_PID, module(s) taken away: {string.Join(", ", removed.Select(m => m.Name))}");
+        foreach (var module in removed.OfType<IDisposable>())
+            module.Dispose();
+        OnPropertyChanged(nameof(Modules));
+    }
+
+    #region Reading again after a change
+    /// <summary>
+    /// SETs that change no setting of the device: they do not take it away from its factory defaults.
+    /// </summary>
+    private static readonly HashSet<ERDM_Parameter> notASetting = new()
+    {
+        ERDM_Parameter.IDENTIFY_DEVICE,
+        ERDM_Parameter.FACTORY_DEFAULTS,
+        ERDM_Parameter.RESET_DEVICE,
+        ERDM_Parameter.RECORD_SENSORS,
+        ERDM_Parameter.SENSOR_VALUE,
+        ERDM_Parameter.CLEAR_STATUS_ID,
+        ERDM_Parameter.STATUS_ID_DESCRIPTION,
+        ERDM_Parameter.QUEUED_MESSAGE,
+        ERDM_Parameter.DISC_MUTE,
+        ERDM_Parameter.DISC_UN_MUTE,
+        ERDM_Parameter.DISC_UNIQUE_BRANCH,
+        ERDM_Parameter.CAPTURE_PRESET,
+        ERDM_Parameter.PRESET_PLAYBACK,
+        ERDM_Parameter.SELF_TEST_DESCRIPTION,
+        ERDM_Parameter.PERFORM_SELFTEST,
+    };
+
+    /// <summary>The device needs this long after FACTORY_DEFAULTS until it has its new values (some restart): a second round of reading then.</summary>
+    private static readonly TimeSpan factoryDefaultsSettleTime = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// What a successful SET changes on the device beside the parameter itself is read again at once, not with the next regular update
+    /// (every parameter is read again only after <see cref="GlobalTimers.NonQueuedUpdateTime"/>, 60 s):
+    /// <list type="bullet">
+    /// <item>FACTORY_DEFAULTS: all values (the device set them back), now and once more after a few seconds.</item>
+    /// <item>a setting (DMX address, personality, label, ...): FACTORY_DEFAULTS, the device is not at its defaults any more.</item>
+    /// <item>DMX address and personality: DEVICE_INFO (address, personality, footprint).</item>
+    /// </list>
+    /// </summary>
+    private void afterSet(ERDM_Parameter parameter)
+    {
+        try
+        {
+            if (parameter == ERDM_Parameter.FACTORY_DEFAULTS)
+            {
+                Logger?.LogDebug($"{UID}: factory defaults set, reading all values again");
+                _ = Task.Run(async () =>
+                {
+                    await refreshAll();
+                    await Task.Delay(factoryDefaultsSettleTime);
+                    await refreshAll();
+                });
+                return;
+            }
+            if (!notASetting.Contains(parameter) && isSupported(ERDM_Parameter.FACTORY_DEFAULTS))
+                RefreshSoon(ERDM_Parameter.FACTORY_DEFAULTS);
+            if (parameter is ERDM_Parameter.DMX_START_ADDRESS or ERDM_Parameter.DMX_PERSONALITY)
+                _ = Task.Run(refreshDeviceInfo);
+        }
+        catch (Exception ex)
+        {
+            Logger?.LogError(ex, $"{UID}: could not read again after a SET of {parameter}");
+        }
+    }
+
+    private bool isSupported(ERDM_Parameter parameter)
+        => this.DeviceModel?.GetSupportedNonBlueprintParameters()?.Any(spm => spm.Parameter == parameter) ?? false;
+
+    /// <summary>
+    /// Reads <paramref name="parameters"/> again as soon as possible (with all their entries, e.g. of every sensor), instead of with
+    /// the next regular update.
+    /// </summary>
+    public void RefreshSoon(params ERDM_Parameter[] parameters)
+    {
+        var due = new HashSet<ERDM_Parameter>(parameters);
+        var tempQueue = new ConcurrentQueue<ParameterUpdatedBag>();
+        while (ParameterUpdatedBag.TryDequeue(out var item))
+        {
+            if (due.Contains(item.Parameter))
+                tempQueue.Enqueue(new ParameterUpdatedBag(item.Parameter, item.Index, DateTime.MinValue));
+            else
+                tempQueue.Enqueue(item);
+        }
+        // a parameter not read so far (not in the queue): it is read with the next update as well
+        foreach (var parameter in due)
+            if (!tempQueue.Any(b => b.Parameter == parameter))
+                tempQueue.Enqueue(new ParameterUpdatedBag(parameter, null, DateTime.MinValue));
+        // the due ones first
+        foreach (var item in tempQueue.Where(b => b.Timestamp == DateTime.MinValue).Concat(tempQueue.Where(b => b.Timestamp != DateTime.MinValue)))
+            ParameterUpdatedBag.Enqueue(item);
+        updateSoon();
+    }
+
+    /// <summary>All values again: every parameter of the regular update (due at once), DEVICE_INFO, and what got no answer so far.</summary>
+    private async Task refreshAll()
+    {
+        foreach (var unanswered in unansweredRequests.Values.Where(u => !u.IsSilent))
+            unanswered.LastTry = DateTime.MinValue;
+        await refreshDeviceInfo();
+        RefreshSoon(ParameterUpdatedBag.Select(b => b.Parameter).Distinct().ToArray());
+    }
+
+    /// <summary>DEVICE_INFO again (DMX address, personality and footprint are in it).</summary>
+    private async Task refreshDeviceInfo()
+    {
+        try
+        {
+            var ptpProcess = new PeerToPeerProcess(ERDM_Command.GET_COMMAND, UID, Subdevice, new ParameterBag(ERDM_Parameter.DEVICE_INFO));
+            await runPeerToPeerProcess(ptpProcess);
+            if (ptpProcess.ResponsePayloadObject.ParsedObject is RDMDeviceInfo info)
+            {
+                this.deviceInfo = info;
+                updateParameterValuesDependeciePropertyBag(ERDM_Parameter.DEVICE_INFO, ptpProcess.ResponsePayloadObject);
+                updateParameterValuesDataTreeBranch(new ParameterDataCacheBag(ERDM_Parameter.DEVICE_INFO), ptpProcess.ResponsePayloadObject);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger?.LogError(ex, $"{UID}: could not read DEVICE_INFO again");
+        }
+    }
+
+    private int updateRequested;
+    /// <summary>Runs the update now (not with the next tick of the timer); if it is running already, once more when it ends.</summary>
+    private void updateSoon()
+    {
+        Interlocked.Exchange(ref updateRequested, 1);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await updateParameters();
+            }
+            catch (Exception ex)
+            {
+                Logger?.LogError(ex, $"{UID}: error in updateSoon");
+            }
+        });
+    }
+    #endregion
 
     /// <summary>
     /// A sensor value that was read: given to its sensor every time, also when it is the same as before. The cache raises its value events only
@@ -637,9 +808,10 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
         var supportedParameters = this.DeviceModel?.GetSupportedNonBlueprintParameters();
 
         if (updateSenaphoreSlim.CurrentCount == 0)
-            return;
+            return; // running: a request meanwhile (updateRequested) runs it once more when it ends
 
         await updateSenaphoreSlim.WaitAsync();
+        Interlocked.Exchange(ref updateRequested, 0);
         try
         {
             await retryUnansweredRequests();
@@ -700,6 +872,9 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
         finally
         {
             updateSenaphoreSlim.Release();
+            // asked for while it ran (e.g. a SET): once more (in finally, the loop also ends with a return)
+            if (Interlocked.Exchange(ref updateRequested, 0) == 1)
+                updateSoon();
         }
     }
 

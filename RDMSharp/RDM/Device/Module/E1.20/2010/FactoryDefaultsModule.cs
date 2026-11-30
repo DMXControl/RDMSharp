@@ -144,12 +144,8 @@ public sealed class FactoryDefaultsModule : AbstractParameterIDModule
             await ParentRemoteDevice.runPeerToPeerProcess(ptpProcess);
             if (ptpProcess.State == PeerToPeerProcess.EPeerToPeerProcessState.Finished)
             {
+                // the device reads all values again, FACTORY_DEFAULTS too (AbstractRemoteRDMDevice.afterSet)
                 this.FactoryDefaults = true;
-                _ = Task.Run(async () =>
-                {
-                    await Task.Delay(5000);
-                    await ParentRemoteDevice.RequestParameter(ERDM_Command.GET_COMMAND, ERDM_Parameter.FACTORY_DEFAULTS);
-                });
                 return true;
             }
         }

@@ -233,10 +233,12 @@ public abstract class AbstractRDMCache : IDisposable
         ptpProcess.ResponseMessage = OnResponseMessage;
         tryAddParameterMetadata(ptpProcess.ParameterBag.PID);
 
-        parameterMetadataBag[ptpProcess.ParameterBag.PID].AddPeerToPeerProcess(ptpProcess);
+        var metadata = parameterMetadataBag[ptpProcess.ParameterBag.PID];
+        metadata.AddPeerToPeerProcess(ptpProcess);
         await ptpProcess?.Run();
         try
         {
+            metadata.RecordOutcome(ptpProcess);
             detectAnomalies(ptpProcess);
             if (ptpProcess.TimedOut)
                 await OnProcessTimedOut(ptpProcess);
