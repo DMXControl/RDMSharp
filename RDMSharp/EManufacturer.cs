@@ -102,6 +102,8 @@ public enum EManufacturer : ushort
     Singularity_UK_Ltd = 0x5379,
     [Description("SOUNDLIGHT")]
     SOUNDLIGHT = 0x534C,
+    [Description("Vari-Lite")]
+    Vari_Lite = 0x564C,
     [Description("Wireless Solution Sweden AB")]
     Wireless_Solution_Sweden_AB = 0x5753,
     [Description("ELC lighting")]

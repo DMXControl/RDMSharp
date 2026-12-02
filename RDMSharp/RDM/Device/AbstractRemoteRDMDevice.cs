@@ -208,62 +208,60 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
         RDMSharp.Instance.AddRemoteDeviceToCache(this);
     }
 
-    private async Task UpdateModules()
+    private Task UpdateModules()
     {
-        //while (deviceModel is null)
-        //{
-        //    await Task.Delay(100);
-        //}
-
-        bool matched = ExtensionsManager.Instance.TryGetMatchingModules(this, out var modules);
-        Logger?.LogDebug($"{UID} SubDevice: {Subdevice}: {modules?.Count ?? 0} module(s) for {DeviceModel?.GetSupportedParameters()?.Count ?? 0} supported parameter(s)");
-        if (matched)
-        {
-            lock (_modulesLock)
-            {
-                disposeModules();
-                this._modules.AddRange(modules);
-            }
-            foreach (var module in modules.OfType<AbstractParameterIDModule>())
-                module.ApplyCachedValues();
-            OnPropertyChanged(nameof(Modules));
-        }
-        addGenericModules();
+        addMissingModules();
+        return Task.CompletedTask;
     }
     /// <summary>
-    /// Once all data is pulled: adds the modules that are missing. Devices of one model share the model, while one device fills it
-    /// another one can see an incomplete list of supported parameters and get no modules (seen with two devices of the same model).
+    /// Creating the modules is one step at a time: the device asks for them twice while it is initialized (here once the model is
+    /// known, and in <see cref="initialize"/>), with an initialized model both run at once.
+    /// </summary>
+    private readonly object _moduleCreationLock = new object();
+    /// <summary>
+    /// Adds the modules that are missing, while the device is initialized and once all data is pulled. A module type that is there
+    /// already is not created again: a module can do something when it is created (e.g. set the real time clock, read a menu),
+    /// creating it twice did that twice. Devices of one model share the model, while one device fills it another one can see an
+    /// incomplete list of supported parameters and get no modules (seen with two devices of the same model).
     /// A generic module is replaced by a written module that now handles its parameter.
     /// </summary>
     private void addMissingModules()
     {
-        IReadOnlyCollection<Type> existingTypes;
-        lock (_modulesLock)
-            existingTypes = this._modules.OfType<IParameterIDModule>().Select(m => m.GetType()).ToList();
-        ExtensionsManager.Instance.TryGetMatchingModules(this, existingTypes, out var added);
-        added ??= Array.Empty<IParameterIDModule>();
-
-        var replaced = new List<IModule>();
-        if (added.Count != 0)
+        lock (_moduleCreationLock)
         {
-            var covered = new HashSet<ERDM_Parameter>(added.SelectMany(m => m.SupportedParameters));
+            IReadOnlyCollection<Type> existingTypes;
             lock (_modulesLock)
+                existingTypes = this._modules.OfType<IParameterIDModule>().Select(m => m.GetType()).ToList();
+            ExtensionsManager.Instance.TryGetMatchingModules(this, existingTypes, out var added);
+            added ??= Array.Empty<IParameterIDModule>();
+            if (IsDisposed || IsDisposing)
             {
-                replaced.AddRange(this._modules.OfType<IParameterIDModule>().Where(m => m is IGenericModule or FallbackParameterModule && m.SupportedParameters.Any(covered.Contains)));
-                foreach (var generic in replaced)
-                    this._modules.Remove(generic);
-                this._modules.AddRange(added);
+                foreach (var module in added.OfType<IDisposable>())
+                    module.Dispose();
+                return;
             }
-            Logger?.LogDebug($"{UID} SubDevice: {Subdevice}: {added.Count} missing module(s) added, {replaced.Count} generic module(s) replaced");
-            foreach (var module in replaced.OfType<IDisposable>())
-                module.Dispose();
-            foreach (var module in added.OfType<AbstractParameterIDModule>())
-                module.ApplyCachedValues();
-            OnPropertyChanged(nameof(Modules));
+
+            var replaced = new List<IModule>();
+            if (added.Count != 0)
+            {
+                var covered = new HashSet<ERDM_Parameter>(added.SelectMany(m => m.SupportedParameters));
+                lock (_modulesLock)
+                {
+                    replaced.AddRange(this._modules.OfType<IParameterIDModule>().Where(m => m is IGenericModule or FallbackParameterModule && m.SupportedParameters.Any(covered.Contains)));
+                    foreach (var generic in replaced)
+                        this._modules.Remove(generic);
+                    this._modules.AddRange(added);
+                }
+                Logger?.LogDebug($"{UID} SubDevice: {Subdevice}: {added.Count} module(s) added, {replaced.Count} generic module(s) replaced");
+                foreach (var module in replaced.OfType<IDisposable>())
+                    module.Dispose();
+                foreach (var module in added.OfType<AbstractParameterIDModule>())
+                    module.ApplyCachedValues();
+                OnPropertyChanged(nameof(Modules));
+            }
+            addGenericModules();
         }
-        addGenericModules();
-    }
-    /// <summary>
+    }    /// <summary>
     /// Adds a generic module (built from the define) for every simple supported parameter that no module handles yet,
     /// and a <see cref="FallbackParameterModule"/> for every other one, so every parameter has a module.
     /// Called again when all data is pulled: some devices report parameters later (e.g. a list of private parameters).
@@ -293,11 +291,47 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
             module.ApplyCachedValues();
         OnPropertyChanged(nameof(Modules));
     }
+    /// <summary>
+    /// Adds modules that another module builds while it runs, e.g. one module per entry of a menu the device describes itself
+    /// (a module does not need an RDM parameter of its own, see <see cref="IModule"/>). A module that is already there is not added twice.
+    /// The device disposes them with its other modules.
+    /// </summary>
+    public void AddModules(IEnumerable<IModule> modules)
+    {
+        List<IModule> added;
+        lock (_modulesLock)
+        {
+            added = modules.Where(m => m is not null && !this._modules.Contains(m)).ToList();
+            this._modules.AddRange(added);
+        }
+        if (added.Count == 0)
+            return;
+        Logger?.LogDebug($"{UID} SubDevice: {Subdevice}: {added.Count} module(s) added: {string.Join(", ", added.Select(m => m.Name))}");
+        OnPropertyChanged(nameof(Modules));
+    }
+    /// <summary>Takes modules added by <see cref="AddModules"/> away again and disposes them.</summary>
+    public void RemoveModules(IEnumerable<IModule> modules)
+    {
+        List<IModule> removed;
+        lock (_modulesLock)
+        {
+            removed = modules.Where(m => m is not null && this._modules.Contains(m)).ToList();
+            foreach (var module in removed)
+                this._modules.Remove(module);
+        }
+        if (removed.Count == 0)
+            return;
+        foreach (var module in removed.OfType<IDisposable>())
+            module.Dispose();
+        OnPropertyChanged(nameof(Modules));
+    }
+
     private void disposeModules()
     {
         lock (_modulesLock)
         {
-            foreach (var module in this._modules.OfType<IDisposable>())
+            // a copy: a module can take modules it added away when it is disposed (RemoveModules)
+            foreach (var module in this._modules.OfType<IDisposable>().ToList())
                 module.Dispose();
             this._modules.Clear();
         }
