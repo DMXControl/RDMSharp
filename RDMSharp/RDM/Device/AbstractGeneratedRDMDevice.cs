@@ -612,11 +612,18 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
 
                 parameterValues.TryGetValue(parameter, out object responseValue);
 
-                if (responseValue is ConcurrentDictionary<object, object> dict)
+                // without a value there is nothing to send: a parameter the device does not have is UNKNOWN_PID, an entry of an
+                // indexed parameter it does not have (e.g. the description of a PID it does not describe) is DATA_OUT_OF_RANGE
+                if (responseValue is null && !this.Parameters.Contains(parameter))
                 {
-                    var val = dict[requestValue];
-                    if (val == null)
-                        throw new ArgumentOutOfRangeException("No matching id found");
+                    response = new RDMMessage(ERDM_NackReason.UNKNOWN_PID) { Parameter = rdmMessage.Parameter, Command = rdmMessage.Command | ERDM_Command.RESPONSE };
+                    goto FAIL;
+                }
+                if ((responseValue is null && requestValue is not null)
+                    || (responseValue is ConcurrentDictionary<object, object> indexed && (requestValue is null || !indexed.TryGetValue(requestValue, out var entry) || entry is null)))
+                {
+                    response = new RDMMessage(ERDM_NackReason.DATA_OUT_OF_RANGE) { Parameter = rdmMessage.Parameter, Command = rdmMessage.Command | ERDM_Command.RESPONSE };
+                    goto FAIL;
                 }
 
                 var parameterBag = new ParameterBag(parameter, UID.ManufacturerID, DeviceInfo.DeviceModelId, DeviceInfo.SoftwareVersionId);

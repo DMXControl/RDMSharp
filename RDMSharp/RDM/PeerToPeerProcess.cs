@@ -273,7 +273,15 @@ public class PeerToPeerProcess : INotifyPropertyChanged
                             ParameterBag = new ParameterBag(response.Parameter, ParameterBag.ManufacturerID, ParameterBag.DeviceModelID, ParameterBag.SoftwareVersionID);
                             Define = MetadataFactory.GetDefine(ParameterBag);
                         }
-                        if (Define != null)
+                        global::RDMSharp.Metadata.JSON.Command? definedResponse = null;
+                        Define?.GetCommand(commandResponse, out definedResponse);
+                        if (Define != null && definedResponse is null)
+                        {
+                            // the define has no such response (e.g. a device answers a GET of a parameter its define only knows a SET of):
+                            // nothing to interpret it with, the Response stays Unset
+                            Logger?.LogDebug($"Response of {UID} SubDevice: {SubDevice} Parameter: {ParameterBag.PID} ({Command}) is not interpreted: the define has no {commandResponse}");
+                        }
+                        else if (Define != null)
                         {
                             // the (put together) Parameter Data has to fit the define, otherwise it is not interpreted and the Response stays Unset
                             if (MetadataFactory.ValidatePayload(Define, commandResponse, _byteArray, out string reason) == EPayloadValidation.Valid)

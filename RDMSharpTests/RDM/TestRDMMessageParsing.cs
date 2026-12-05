@@ -113,11 +113,19 @@ public class TestRDMMessageParsing
         }
     }
 
+    /// <summary>
+    /// ACK_OVERFLOW carries a part of the data with any PDL; the message count is about queued messages, 0 is normal
+    /// (devices send SLOT_INFO like this). It was taken as an ACK and the part parsed alone.
+    /// </summary>
     [Test]
-    public void TestOverflowWithoutMessageCounterAndWrongPdlIsAnAck()
+    public void TestOverflowWithoutMessageCounterStaysOverflow()
     {
         var message = new RDMMessage(frame(ERDM_ResponseType.ACK_OVERFLOW, 0, 1, 2, 3, 4, 5));
-        Assert.That(message.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(message.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK_OVERFLOW));
+            Assert.That(message.ParameterData, Is.EqualTo(new byte[] { 1, 2, 3, 4, 5 }));
+        }
     }
 
     [Test]

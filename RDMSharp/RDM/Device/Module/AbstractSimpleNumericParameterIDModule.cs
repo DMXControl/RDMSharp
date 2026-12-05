@@ -15,7 +15,21 @@ public abstract class AbstractSimpleNumericParameterIDModule<T> : AbstractSimple
             if (ParentDevice is null)
                 return _value;
             if (ParentDevice.GetAllParameterValues().TryGetValue(ModuleParameter, out object res))
-                return (T)res;
+            {
+                if (res is T typed)
+                    return typed;
+                // a define with a prefix gives a double (e.g. a scaled value), the module has its own type
+                if (res is IConvertible convertible)
+                {
+                    try
+                    {
+                        return (T)Convert.ChangeType(convertible, typeof(T), System.Globalization.CultureInfo.InvariantCulture);
+                    }
+                    catch (Exception e) when (e is OverflowException or InvalidCastException or FormatException)
+                    {
+                    }
+                }
+            }
             return _value;
         }
         set

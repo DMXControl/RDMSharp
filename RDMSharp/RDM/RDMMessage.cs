@@ -109,11 +109,7 @@ public class RDMMessage : IEquatable<RDMMessage>
             switch (PortID_or_Responsetype)
             {
                 case 0x03:
-                    if (MessageCounter == 0)
-                    {
-                        Logger?.LogWarning("There is something wrong in this Message, ResponseType is not matching PDL");
-                        PortID_or_Responsetype = 0;
-                    }
+                    // ACK_OVERFLOW carries a part of the data, any PDL fits (the message count is about queued messages, 0 is normal)
                     break;
                 case 0x01:
                 case 0x02:

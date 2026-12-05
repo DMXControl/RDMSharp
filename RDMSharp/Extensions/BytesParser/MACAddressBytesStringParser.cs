@@ -17,7 +17,8 @@ public class MACAddressBytesStringParser : IBytesParser
         if (data.Length < _bytesLength)
             throw new ArgumentException("Data length is less than required for MAC-Address parsing.", nameof(data));
 
-        var macString = Tools.DataToString(ref data, _bytesLength); // Skip the string representation of the MAC address
+        // a device ends the text with a 0 (e.g. "02:00:00:3A:00:2E\0", 18 bytes)
+        var macString = Tools.DataToString(ref data, _bytesLength).TrimEnd('\0', ' ');
         MACAddress macAddress = new MACAddress(macString);
         data = data.Skip(_bytesLength).ToArray();
 
