@@ -37,4 +37,14 @@ internal static class PayloadTestTools
         var dataTreeBranch = DataTreeBranch.FromObject(value, null, parameterBag, ERDM_Command.GET_COMMAND_RESPONSE);
         return MetadataFactory.GetResponseMessageData(parameterBag, dataTreeBranch).SelectMany(data => data).ToArray();
     }
+
+    /// <summary>
+    /// The payload object of a GET response for <paramref name="parameter"/> from its Parameter Data, e.g. as a real device sent it
+    /// (also outside of the define, the parser only notes that).
+    /// </summary>
+    public static T ParseGetResponse<T>(ERDM_Parameter parameter, byte[] data)
+    {
+        var define = MetadataFactory.GetDefine(new ParameterBag(parameter));
+        return (T)MetadataFactory.ParseDataToPayload(define, RDMSharp.Metadata.JSON.Command.ECommandDublicate.GetResponse, data).ParsedObject;
+    }
 }

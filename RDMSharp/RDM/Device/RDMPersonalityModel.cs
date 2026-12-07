@@ -52,7 +52,8 @@ public sealed class RDMPersonalityModel : AbstractRDMCache
         get { return personality; }
     }
 
-    public IReadOnlyDictionary<ushort, Slot> Slots => Personality.Slots;
+    /// <summary>The slots of the personality, null without a description of it (e.g. a device without DMX_PERSONALITY_DESCRIPTION).</summary>
+    public IReadOnlyDictionary<ushort, Slot> Slots => Personality?.Slots;
     public readonly IReadOnlyCollection<ERDM_Parameter> SupportedPersonalityBlueprintParameters;
 
     private readonly UID currentUsedUid;

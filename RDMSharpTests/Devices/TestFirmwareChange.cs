@@ -37,9 +37,6 @@ public class TestFirmwareChange
             {
                 new DeviceLabelModule("Firmware Test"),
                 new SoftwareVersionModule(softwareVersion, $"Software {softwareVersion}"),
-                new DMX_StartAddressModule(1),
-                new DMX_PersonalityModule(1, new GeneratedPersonality(1, "1CH", new Slot(0, ERDM_SlotCategory.INTENSITY, "Dimmer"))),
-                new SlotsModule(),
             };
             if (withDeviceHours)
                 modules.Add(new DeviceHoursModule(77));

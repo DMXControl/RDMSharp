@@ -72,8 +72,10 @@ public sealed class DeviceInfoModule : AbstractParameterIDModule
                                        ParentGeneratedDevice.ProductCategoryFine,
                                        softwareVersionModule?.SoftwareVersionId ?? 0,
                                        dmx512Footprint: dmxPersonalityModule?.CurrentPersonality.SlotCount ?? 0,
-                                       dmx512CurrentPersonality: dmxPersonalityModule?.CurrentPersonality.ID ?? 0,
-                                       dmx512NumberOfPersonalities: dmxPersonalityModule?.PersonalitiesCount ?? 0,
+                                       // without personalities (e.g. a splitter): personality 1 of 1 with footprint 0, as such devices answer.
+                                       // The define allows 1-255 only, 0 could not be sent at all.
+                                       dmx512CurrentPersonality: dmxPersonalityModule?.CurrentPersonality.ID ?? 1,
+                                       dmx512NumberOfPersonalities: dmxPersonalityModule?.PersonalitiesCount ?? 1,
                                        dmx512StartAddress: (dmxStartAddressModule?.DMXAddress ?? ushort.MaxValue),
                                        subDeviceCount: (ushort)(ParentGeneratedDevice.SubDevices?.Where(sd => !sd.Subdevice.IsRoot).Count() ?? 0),
                                        sensorCount: (byte)(sensorsModule?.Sensors?.Count ?? 0));
