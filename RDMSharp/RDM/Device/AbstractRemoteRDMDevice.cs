@@ -337,6 +337,8 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
         }
     }
 
+    /// <summary>The device was present and got lost: when it is back DEVICE_INFO is read again.</summary>
+    private bool lostOnce;
     private async void Instance_PresentUpdateTimerElapsed(object sender, EventArgs e)
     {
         try // async void: an escaping exception would terminate the host application
@@ -351,6 +353,14 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
                 result = DateTime.UtcNow - lastSeen < TimeSpan.FromMilliseconds(GlobalTimers.Instance.PresentLostTime);
             }
 
+            if (result && lostOnce)
+            {
+                // back (e.g. after a restart with another firmware): who it is now
+                lostOnce = false;
+                _ = Task.Run(refreshDeviceInfo);
+            }
+            else if (!result && present)
+                lostOnce = true;
             Present = result;
         }
         catch (Exception ex)
@@ -392,6 +402,83 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
         AllDataPulled = true;
         logIdentity();
         GlobalTimers.Instance.ParameterUpdateTimerElapsed += Instance_ParameterUpdateTimerElapsed;
+    }
+
+    /// <summary>
+    /// The device is not of its model any more (<see cref="RDMDeviceModel.IsModelOf"/>): another software version (e.g. after a
+    /// firmware update), another number of personalities or sensors, another category. Not while it is read for the first time.
+    /// </summary>
+    private bool isAnotherModel(RDMDeviceInfo info)
+    {
+        var model = deviceModel;
+        return info is not null && model?.DeviceInfo is not null && AllDataPulled && Volatile.Read(ref readingAgain) == 0
+            && !model.IsModelOf(UID, Subdevice, info);
+    }
+
+    private int readingAgain;
+    /// <summary>
+    /// Reads the device again from the start with the model of <paramref name="info"/>: its supported parameters, values, sensors,
+    /// sub devices and modules are those of another software. The model of the old software stays known for other devices with it.
+    /// </summary>
+    private async Task readAgainAsAnotherModel(RDMDeviceInfo info)
+    {
+        if (Interlocked.Exchange(ref readingAgain, 1) == 1)
+            return;
+        try
+        {
+            Logger?.LogInformation($"{UID} SubDevice: {Subdevice}: software 0x{deviceModel?.DeviceInfo?.SoftwareVersionId:X8} -> 0x{info.SoftwareVersionId:X8} " +
+                $"(model 0x{info.DeviceModelId:X4}), reading the device again");
+            GlobalTimers.Instance.ParameterUpdateTimerElapsed -= Instance_ParameterUpdateTimerElapsed;
+            await updateSenaphoreSlim.WaitAsync(); // a running update ends first
+            try
+            {
+                AllDataPulled = false;
+                var old = deviceModel;
+                if (old is not null)
+                {
+                    old.Initialized -= DeviceModel_Initialized;
+                    old.ParameterValueAdded -= DeviceModel_ParameterValueAdded;
+                }
+                disposeModules();
+                OnPropertyChanged(nameof(Modules));
+                removeSubDevices();
+                unansweredRequests.Clear();
+                while (ParameterUpdatedBag.TryDequeue(out _)) { }
+                sensors.Clear();
+                OnPropertyChanged(nameof(Sensors));
+                clearParameterValues();
+                PersonalityModel = null;
+                DeviceModel = null;
+            }
+            finally
+            {
+                updateSenaphoreSlim.Release();
+            }
+            if (IsDisposed || IsDisposing)
+                return;
+            await requestDeviceInfo(info);
+            addMissingModules();
+        }
+        catch (Exception ex)
+        {
+            Logger?.LogError(ex, $"{UID}: could not read the device again");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref readingAgain, 0);
+        }
+    }
+
+    private void removeSubDevices()
+    {
+        if (!this.Subdevice.IsRoot || this.SubDevices_Internal is null)
+            return;
+        foreach (var subDevice in this.SubDevices_Internal.Where(sd => !sd.Subdevice.IsRoot).ToList())
+        {
+            this.SubDevices_Internal.Remove(subDevice);
+            subDevice.Dispose();
+        }
+        OnPropertyChanged(nameof(SubDevices));
     }
 
     private async Task scanSubDevices()
@@ -758,6 +845,8 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
             switch (parameter)
             {
                 case ERDM_Parameter.DEVICE_INFO:
+                    // read already: again with the regular update, a firmware update (with a restart) changes it
+                    UpdateParameterUpdatedBag(parameter, null);
                     continue;
                 case ERDM_Parameter.QUEUED_MESSAGE:
                     tryAddParameterMetadata(parameter);
@@ -840,6 +929,8 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
     private async Task updateParameters()
     {
         var supportedParameters = this.DeviceModel?.GetSupportedNonBlueprintParameters();
+        if (supportedParameters is null || Volatile.Read(ref readingAgain) == 1)
+            return; // the device is read again from the start
 
         if (updateSenaphoreSlim.CurrentCount == 0)
             return; // running: a request meanwhile (updateRequested) runs it once more when it ends
@@ -1043,14 +1134,17 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
     {
         if (personalityId is null)
         {
-            personalityId ??= DeviceInfo.Dmx512CurrentPersonality.Value;
+            personalityId = DeviceInfo.Dmx512CurrentPersonality;
             if (parameterValues.TryGetValue(ERDM_Parameter.DMX_PERSONALITY, out object value) && value is RDMDMXPersonality personality)
                 personalityId = personality.CurrentPersonality;
         }
+        if (personalityId is null)
+            return; // a device without personalities: no personality model, the parameters are collected all the same
 
-        PersonalityModel = DeviceModel.getPersonalityModel(this, personalityId ?? 0);
-        if (!PersonalityModel.IsInitialized)
-            await PersonalityModel.Initialize();
+        var model = DeviceModel.getPersonalityModel(this, personalityId.Value);
+        PersonalityModel = model;
+        if (model is not null && !model.IsInitialized)
+            await model.Initialize();
     }
 
     private async void AbstractRDMDevice_ParameterValueAdded(object sender, ParameterValueAddedEventArgs e)
@@ -1081,6 +1175,14 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
             switch (e.Parameter)
             {
                 case ERDM_Parameter.DEVICE_INFO:
+                    // also from a queued message or the regular update, not only from a request of DEVICE_INFO itself
+                    if (e.NewValue is RDMDeviceInfo info)
+                        this.deviceInfo = info;
+                    if (isAnotherModel(this.DeviceInfo))
+                    {
+                        _ = Task.Run(() => readAgainAsAnotherModel(this.DeviceInfo));
+                        break;
+                    }
                     if (this.PersonalityModel?.PersonalityID != this.DeviceInfo.Dmx512CurrentPersonality)
                         goto case ERDM_Parameter.DMX_PERSONALITY;
                     break;

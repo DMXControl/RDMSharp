@@ -579,6 +579,15 @@ public abstract class AbstractRDMCache : IDisposable
     }
 
 
+    /// <summary>Forgets every value and its metadata: the device is read again from the start (e.g. with another firmware).</summary>
+    protected void clearParameterValues()
+    {
+        parameterValuesDataTreeBranch?.Clear();
+        parameterValuesDependeciePropertyBag?.Clear();
+        parameterValues?.Clear();
+        parameterMetadataBag?.Clear();
+    }
+
     public void Dispose()
     {
         if (this.IsDisposed || this.IsDisposing)
