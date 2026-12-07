@@ -127,6 +127,10 @@ public sealed class ModulesExtension : AbstractModulesExtension
             parameters.Contains(ERDM_Parameter.MAXIMUM_LEVEL))
             _modules.Add(typeof(DimmerModule));
 
+        // E1.37-4: a device that transfers files has FTC_INITIATE (upload and download)
+        if (parameters.Contains(ERDM_Parameter.FTC_INITIATE))
+            _modules.Add(typeof(FileTransferModule));
+
         if (parameters.Contains(ERDM_Parameter.OUTPUT_RESPONSE_TIME))
             _modules.Add(typeof(OutputResponseTimeModule));
 

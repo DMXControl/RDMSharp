@@ -37,6 +37,8 @@ public static partial class MetadataFactory
     /// <item>E1.37-7 ENDPOINT_RESPONDERS: an ACK without Parameter Data for an endpoint without responders
     /// (seen: Luminex LumiSplit 1.6 FW 7, once it never found a responder on its outputs). It means: no responders,
     /// the endpoint is the requested one, the list change number is unknown (0).</item>
+    /// <item>E1.37-4 FTC_FILELIST: complete file entries followed by fewer bytes than one entry (seen: a fixture with FTC version 0.3,
+    /// 34 bytes of 0x01 after its two entries). The complete entries are taken, the rest is dropped.</item>
     /// </list>
     /// </summary>
     /// <param name="requestData">The Parameter Data of the request the Payload answers</param>
@@ -58,8 +60,22 @@ public static partial class MetadataFactory
             note = $"ACK without Parameter Data taken as: endpoint {(requestData[0] << 8) | requestData[1]} has no responders";
             return true;
         }
+
+        if (define.PID == (ushort)ERDM_Parameter.FTC_FILELIST
+            && commandType == Command.ECommandDublicate.GetResponse
+            && (data?.Length ?? 0) > FTC_FILELIST_ENTRY_LENGTH
+            && data.Length % FTC_FILELIST_ENTRY_LENGTH != 0)
+        {
+            int complete = data.Length / FTC_FILELIST_ENTRY_LENGTH * FTC_FILELIST_ENTRY_LENGTH;
+            repaired = data.Take(complete).ToArray();
+            note = $"{complete / FTC_FILELIST_ENTRY_LENGTH} complete file entries taken, {data.Length - complete} bytes after them dropped";
+            return true;
+        }
         return false;
     }
+
+    /// <summary>FileID, Capabilities, FileDescription (32) and FileSuffix (6) of an entry of FTC_FILELIST.</summary>
+    private const int FTC_FILELIST_ENTRY_LENGTH = 1 + 4 + 32 + 6;
 
     /// <summary>
     /// Checks the Parameter Data against the define before it is parsed, so a faulty Payload is not interpreted:

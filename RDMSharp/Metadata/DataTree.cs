@@ -61,8 +61,12 @@ public readonly struct DataTree : IEquatable<DataTree>
     {
         return Name == other.Name &&
                Index == other.Index &&
-               EqualityComparer<object>.Default.Equals(Value, other.Value) &&
+               valueEquals(Value, other.Value) &&
                compairArrays(this, other);
+
+        // a byte[] value (bytes field) is compared by its content, not by its reference
+        static bool valueEquals(object a, object b)
+            => a is byte[] ba && b is byte[] bb ? ba.SequenceEqual(bb) : EqualityComparer<object>.Default.Equals(a, b);
 
         bool compairArrays(DataTree _this, DataTree other)
         {
@@ -88,7 +92,7 @@ public readonly struct DataTree : IEquatable<DataTree>
     public override int GetHashCode()
     {
         // only what Equals compares by value: Children and Issues are arrays, their hash code would be the one of the reference
-        return HashCode.Combine(Name, Index, Value);
+        return HashCode.Combine(Name, Index, Value is byte[] ? null : Value);
     }
 
     public static bool operator ==(DataTree left, DataTree right)

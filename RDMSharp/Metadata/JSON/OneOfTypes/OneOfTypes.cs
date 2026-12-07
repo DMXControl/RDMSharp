@@ -2,6 +2,7 @@
 using RDMSharp.RDM;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json.Serialization;
 
 namespace RDMSharp.Metadata.JSON.OneOfTypes
@@ -138,6 +139,57 @@ namespace RDMSharp.Metadata.JSON.OneOfTypes
         public DataTree ParseDataToPayload(ref byte[] data)
         {
             return getObjectType().ParseDataToPayload(ref data);
+        }
+
+        /// <summary>
+        /// Parses the field at <paramref name="index"/> of a sequence of fields (fields of a Command or subtypes of a Compound).
+        /// A field without a fixed length (e.g. variable <c>bytes</c>) normally consumes all remaining data.
+        /// If all following fields have a fixed length (e.g. a trailing 2 byte <c>packet_crc</c>),
+        /// the variable field only gets the data in front of these trailing fields.
+        /// </summary>
+        internal static DataTree ParseFieldDataToPayload(OneOfTypes[] fields, int index, ref byte[] data)
+        {
+            OneOfTypes field = fields[index];
+            if (!field.GetDataLength().Value.HasValue
+                && tryGetFixedLengthOfFields(fields, index + 1, out uint trailingLength)
+                && trailingLength != 0
+                && data.Length >= trailingLength)
+            {
+                int fieldLength = data.Length - (int)trailingLength;
+                byte[] fieldData = data.Take(fieldLength).ToArray();
+                byte[] trailingData = data.Skip(fieldLength).ToArray();
+                DataTree dataTree = field.ParseDataToPayload(ref fieldData);
+                if (fieldData.Length != 0)
+                {
+                    // The variable field did not consume its whole range (e.g. more data than maxLength).
+                    // The rest is discarded, so the following fixed fields are still read at the right position.
+                    dataTree = addIssue(dataTree, new DataTreeIssue($"{fieldData.Length} Byte(s) between {dataTree.Name} and the following fixed length fields were not consumed and are ignored"));
+                }
+                data = trailingData;
+                return dataTree;
+            }
+            return field.ParseDataToPayload(ref data);
+        }
+        private static DataTree addIssue(DataTree dataTree, DataTreeIssue issue)
+        {
+            DataTreeIssue[] issues = (dataTree.Issues ?? Array.Empty<DataTreeIssue>()).Append(issue).ToArray();
+            if (dataTree.Children != null)
+                return new DataTree(dataTree.Name, dataTree.Index, dataTree.Children, issues, dataTree.IsCompound, dataTree.IsList);
+            return new DataTree(dataTree.Name, dataTree.Index, dataTree.Value, issues, dataTree.Unit, dataTree.Labels, dataTree.IsCompound, dataTree.IsList);
+        }
+        private static bool tryGetFixedLengthOfFields(OneOfTypes[] fields, int startIndex, out uint length)
+        {
+            length = 0;
+            for (int i = startIndex; i < fields.Length; i++)
+            {
+                if (fields[i].IsEmpty())
+                    return false;
+                PDL pdl = fields[i].GetDataLength();
+                if (!pdl.Value.HasValue)
+                    return false;
+                length += pdl.Value.Value;
+            }
+            return true;
         }
         private CommonPropertiesForNamed getObjectType()
         {

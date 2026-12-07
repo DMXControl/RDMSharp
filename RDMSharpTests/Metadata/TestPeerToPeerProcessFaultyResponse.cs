@@ -131,6 +131,31 @@ public class TestPeerToPeerProcessFaultyResponse
     }
 
     [Test, MaxTime(10000)]
+    public async Task TestFileListWithBytesAfterTheEntries()
+    {
+        // a fixture with FTC version 0.3: two complete entries of 43 bytes, then 34 bytes of 0x01
+        byte[] entries = Convert.FromHexString(
+            "010000000D4649524D5741524500000000000000000000000000000000000000000000000042494E000000" +
+            "02000000324C4F4746494C450000000000000000000000000000000000000000000000000042494E000000");
+        byte[] data = entries.Concat(Enumerable.Repeat((byte)0x01, 34)).ToArray();
+        var process = await runGet(ERDM_Parameter.FTC_FILELIST, (ERDM_ResponseType.ACK, data));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(process.ResponsePayloadObject.IsUnset, Is.False, "the complete entries are taken");
+            Assert.That(process.ResponseRepairNote, Is.Not.Null);
+            Assert.That(process.ResponsePayloadObject.ParsedObject, Is.InstanceOf<RDMSharp.PayloadObject.FtcFileListEntry[]>());
+            Assert.That((RDMSharp.PayloadObject.FtcFileListEntry[])process.ResponsePayloadObject.ParsedObject, Has.Length.EqualTo(2));
+        }
+    }
+
+    [Test, MaxTime(10000)]
+    public async Task TestFileListWithLessThanOneEntryStaysIgnored()
+    {
+        var process = await runGet(ERDM_Parameter.FTC_FILELIST, (ERDM_ResponseType.ACK, new byte[20]));
+        Assert.That(process.ResponsePayloadObject.IsUnset, Is.True);
+    }
+
+    [Test, MaxTime(10000)]
     public async Task TestValidResponse()
     {
         var process = await runGet(ERDM_Parameter.CURVE, (ERDM_ResponseType.ACK, new byte[] { 0x02, 0x03 }));

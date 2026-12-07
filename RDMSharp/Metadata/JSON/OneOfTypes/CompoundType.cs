@@ -64,7 +64,8 @@ public class CompoundType : CommonPropertiesForNamed
     }
     public override IEnumerable<byte[]> ParsePayloadToData(DataTree dataTree)
     {
-        if (!string.Equals(dataTree.Name, this.Name))
+        // an entry of a list built from objects has no name, the item of the define may have one (e.g. "file" of FTC_FILELIST)
+        if (!string.Equals(dataTree.Name, this.Name) && dataTree.Name is not null)
             throw new ArithmeticException($"The given Name from {nameof(dataTree.Name)}({dataTree.Name}) not match this Name({this.Name})");
 
         if (dataTree.Children.Length != Subtypes.Length)
@@ -91,10 +92,7 @@ public class CompoundType : CommonPropertiesForNamed
         int dataLength = data.Length;
 
         for (int i = 0; i < Subtypes.Length; i++)
-        {
-            OneOfTypes subType = Subtypes[i];
-            subTypeDataTree.Add(new DataTree(subType.ParseDataToPayload(ref data), (uint)i));
-        }
+            subTypeDataTree.Add(new DataTree(OneOfTypes.ParseFieldDataToPayload(Subtypes, i, ref data), (uint)i));
         dataLength -= data.Length;
 
         try

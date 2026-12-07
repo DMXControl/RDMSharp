@@ -33,12 +33,35 @@ namespace RDMSharpTests.Metadata.JSON
             bitFieldType = new BitFieldType("NAME_BIT_FIELD", 16, bitTypes);
             var dataTree= new DataTree(bitFieldType.Name,0,new DataTree[] { new DataTree(bitTypes[0].Name, 0, true), new DataTree(bitTypes[1].Name, 1, true), new DataTree(bitTypes[2].Name, 2, true), });
 
-            DoParseDataTest(bitFieldType, dataTree, new byte[] { 0b00010100, 0b10000000 });
+            // Big-Endian: Index 0 = Maske 0x0001 = Bit 0 des LETZTEN Bytes (Wert 0x8014)
+            DoParseDataTest(bitFieldType, dataTree, new byte[] { 0b10000000, 0b00010100 });
 
             bitFieldType = new BitFieldType("NAME_BIT_FIELD", 16, bitTypes, true);
             dataTree = new DataTree(bitFieldType.Name, 0, new DataTree[] { new DataTree(bitTypes[0].Name, 0, false), new DataTree(bitTypes[1].Name, 1, false), new DataTree(bitTypes[2].Name, 2, false), });
             Assert.That(bitFieldType.ValueForUnspecified, Is.True);
-            DoParseDataTest(bitFieldType, dataTree, new byte[] { 0b11101011, 0b01111111 });
+            DoParseDataTest(bitFieldType, dataTree, new byte[] { 0b01111111, 0b11101011 });
+
+            // 8 Bit: unveraendert
+            bitTypes = new BitType[3];
+            bitTypes[0] = new BitType("BIT0", 0);
+            bitTypes[1] = new BitType("BIT3", 3);
+            bitTypes[2] = new BitType("BIT7", 7);
+            bitFieldType = new BitFieldType("NAME_BIT_FIELD", 8, bitTypes);
+            dataTree = new DataTree(bitFieldType.Name, 0, new DataTree[] { new DataTree(bitTypes[0].Name, 0, true), new DataTree(bitTypes[1].Name, 1, false), new DataTree(bitTypes[2].Name, 2, true), });
+            DoParseDataTest(bitFieldType, dataTree, new byte[] { 0b10000001 });
+
+            // 16 Bit: Maske 0x0081
+            bitFieldType = new BitFieldType("NAME_BIT_FIELD", 16, bitTypes);
+            DoParseDataTest(bitFieldType, dataTree, new byte[] { 0x00, 0x81 });
+
+            // 32 Bit: Index 0, 8 und 23 = Wert 0x00800101
+            bitTypes = new BitType[3];
+            bitTypes[0] = new BitType("BIT0", 0);
+            bitTypes[1] = new BitType("BIT8", 8);
+            bitTypes[2] = new BitType("BIT23", 23);
+            bitFieldType = new BitFieldType("NAME_BIT_FIELD", 32, bitTypes);
+            dataTree = new DataTree(bitFieldType.Name, 0, new DataTree[] { new DataTree(bitTypes[0].Name, 0, true), new DataTree(bitTypes[1].Name, 1, true), new DataTree(bitTypes[2].Name, 2, true), });
+            DoParseDataTest(bitFieldType, dataTree, new byte[] { 0x00, 0x80, 0x01, 0x01 });
         }
         private void DoParseDataTest(BitFieldType bitFieldType, DataTree dataTree, byte[] expectedData, string? message = null)
         {

@@ -427,8 +427,22 @@ public abstract class AbstractRDMCache : IDisposable
         }
         return 0;
     }
+    /// <summary>
+    /// A GET of these is a step of a file transfer (E1.37-4): it needs the SessionID of a transfer, it is no value to read (read for each
+    /// SessionID 1-254 it would be 254 requests, and it keeps the session of a transfer alive).
+    /// </summary>
+    private static readonly HashSet<ERDM_Parameter> transferSteps = new()
+    {
+        ERDM_Parameter.FTC_INITIATE,
+        ERDM_Parameter.FTC_TRANSFER_UPLOAD,
+        ERDM_Parameter.FTC_COMMIT,
+        ERDM_Parameter.FTC_TRANSFER_DOWNLOAD,
+    };
+
     protected async Task<RequestResult> requestGetParameterWithPayload(ParameterBag parameterBag, MetadataJSONObjectDefine define, UID uid, SubDevice subDevice, object i = null)
     {
+        if (transferSteps.Contains(parameterBag.PID))
+            return new RequestResult(0);
         define.GetCommand(Metadata.JSON.Command.ECommandDublicate.GetRequest, out var cmd);
         var req = cmd.Value.GetRequiredProperties();
         if (req.Length == 1 && req[0] is Metadata.JSON.OneOfTypes.IIntegerType intType)

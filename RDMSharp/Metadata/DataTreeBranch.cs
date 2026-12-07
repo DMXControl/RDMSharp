@@ -330,6 +330,8 @@ public readonly struct DataTreeBranch : IEquatable<DataTreeBranch>
     public static DataTreeBranch FromObject(object obj, object key, ParameterBag parameterBag, ERDM_Command command)
     {
         var result = FromObject(obj, key, command, parameterBag.PID);
+        if (!result.IsUnset && result.Children is not null)
+            result = nameListItems(result, parameterBag, command);
         if (result.IsUnset)
         {
             var define = MetadataFactory.GetDefine(parameterBag);
@@ -420,6 +422,39 @@ public readonly struct DataTreeBranch : IEquatable<DataTreeBranch>
                 return DataTreeBranch.Empty;
         }
         return result;
+    }
+
+    /// <summary>
+    /// The entries of a list built from an array of objects have no name, the item of the define may have one
+    /// (e.g. "file" of FTC_FILELIST), it is taken over so the tree matches the parsed one.
+    /// </summary>
+    private static DataTreeBranch nameListItems(DataTreeBranch branch, ParameterBag parameterBag, ERDM_Command command)
+    {
+        var define = MetadataFactory.GetDefine(parameterBag);
+        Command? cmd = command switch
+        {
+            ERDM_Command.GET_COMMAND => define?.GetRequest,
+            ERDM_Command.GET_COMMAND_RESPONSE => define?.GetResponse,
+            ERDM_Command.SET_COMMAND => define?.SetRequest,
+            ERDM_Command.SET_COMMAND_RESPONSE => define?.SetResponse,
+            _ => null
+        };
+        if (cmd?.ListOfFields is not OneOfTypes[] fields)
+            return branch;
+
+        bool changed = false;
+        var children = branch.Children.Select(child =>
+        {
+            var listType = fields.Select(f => f.ObjectType ?? f.ReferenceType?.ReferencedObject).OfType<ListType>().FirstOrDefault(l => l.Name == child.Name);
+            var itemType = listType?.ItemType;
+            string itemName = (itemType?.ObjectType ?? itemType?.ReferenceType?.ReferencedObject) is CompoundType compound ? compound.Name : null;
+            if (itemName is null || child.Children is null || !child.Children.Any(c => c.Name is null))
+                return child;
+            changed = true;
+            var items = child.Children.Select(c => c.Name is null ? new DataTree(itemName, c.Index, c.Children, c.Issues, c.IsCompound, c.IsList) : c).ToArray();
+            return new DataTree(child.Name, child.Index, items, child.Issues, child.IsCompound, isList: true);
+        }).ToArray();
+        return changed ? new DataTreeBranch(branch.ParsedObject, children) : branch;
     }
 
     internal static DataTreeBranch FromObject(object obj, object key, ERDM_Command command, ERDM_Parameter parameter)
@@ -569,26 +604,12 @@ public readonly struct DataTreeBranch : IEquatable<DataTreeBranch>
             }
             foreach (var dC in deeperChildren)
             {
-                var index = FindMissingNumbers(innerChildren.Select(ic => (int)ic.Index)).FirstOrDefault();
+                // the gap the field leaves before or between the others, or after the last one (a bit field at the end)
+                var indices = innerChildren.Select(ic => (int)ic.Index).ToArray();
+                int index = indices.Length == 0 ? 0 : Enumerable.Range(0, indices.Max() + 2).Except(indices).First();
                 innerChildren.Add(new DataTree(dC.Key, (uint)index, children: dC.Value.OrderBy(c => c.Index).ToArray()));
             }
             return innerChildren.OrderBy(iC => iC.Index).ToArray();
-
-            static IEnumerable<int> FindMissingNumbers(IEnumerable<int> numbers)
-            {
-                // Liste sortieren
-                var sortedNumbers = numbers.OrderBy(n => n).ToList();
-
-                // Bereich (Range) bestimmen
-                int min = sortedNumbers.First();
-                int max = sortedNumbers.Last();
-
-                // Alle erwarteten Zahlen im Bereich erstellen
-                var fullRange = Enumerable.Range(min, max - min + 1);
-
-                // Fehlende Zahlen durch Differenz finden
-                return fullRange.Except(sortedNumbers);
-            }
         }
         static object getUnderlyingValue(object enumValue)
         {

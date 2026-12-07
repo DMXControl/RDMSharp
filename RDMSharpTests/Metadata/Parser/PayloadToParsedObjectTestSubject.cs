@@ -4103,6 +4103,394 @@ public partial class PayloadToParsedObjectTestSubject
                 Assert.That(obj!, Is.EqualTo("https://example.com"));
             }));
         #endregion
+        #region SUPPORTED_PARAMETERS_ENHANCED (16 bit bitField, big-endian)
+        {
+            // pid_support is a 16 bit field: index 0 = mask 0x0001 = bit 0 of the LAST byte
+            byte[] payload = new byte[] {
+                0x00, 0x60, 0x00, 0x01, // DEVICE_INFO: get_supported
+                0x00, 0x82, 0x00, 0x03, // DEVICE_LABEL: get_supported + set_supported
+                0x10, 0x00, 0x00, 0x22  // IDENTIFY_DEVICE: set_supported + packed_pid_index_set_supported
+            };
+            yield return new PayloadToParseBagData(
+                ERDM_Command.GET_COMMAND_RESPONSE,
+                ERDM_Parameter.SUPPORTED_PARAMETERS_ENHANCED,
+                payload,
+                new Action<DataTreeBranch>((dataTreeBranch) =>
+                {
+                    AssertNoIssues(dataTreeBranch);
+                    var pids = GetChild(dataTreeBranch, "pids");
+                    Assert.That(pids.Children, Has.Length.EqualTo(3));
+
+                    var first = pids.Children![0];
+                    Assert.That(GetChild(first, "pid").Value, Is.EqualTo((ushort)0x0060));
+                    var support = GetChild(first, "pid_support");
+                    using (Assert.EnterMultipleScope())
+                    {
+                        Assert.That(GetChild(support, "get_supported").Value, Is.True);
+                        Assert.That(GetChild(support, "set_supported").Value, Is.False);
+                        Assert.That(GetChild(support, "packed_pid_sub_get_supported").Value, Is.False);
+                    }
+
+                    support = GetChild(pids.Children[1], "pid_support");
+                    using (Assert.EnterMultipleScope())
+                    {
+                        Assert.That(GetChild(support, "get_supported").Value, Is.True);
+                        Assert.That(GetChild(support, "set_supported").Value, Is.True);
+                    }
+
+                    support = GetChild(pids.Children[2], "pid_support");
+                    using (Assert.EnterMultipleScope())
+                    {
+                        Assert.That(GetChild(support, "get_supported").Value, Is.False);
+                        Assert.That(GetChild(support, "set_supported").Value, Is.True);
+                        Assert.That(GetChild(support, "packed_pid_index_set_supported").Value, Is.True);
+                    }
+
+                    AssertReverse(ERDM_Parameter.SUPPORTED_PARAMETERS_ENHANCED, RDMSharp.Metadata.JSON.Command.ECommandDublicate.GetResponse, dataTreeBranch, payload);
+                }));
+        }
+        #endregion
+
+        #region SELFTEST_ENHANCED (16 bit bitField inside list)
+        {
+            byte[] payload = new byte[] {
+                0x10, 0x22,
+                0x01, 0x00, 0x00, 0x01, 0x00, 0x00, // test 1: auto_termitates
+                0x02, 0x00, 0x00, 0x24, 0x00, 0x00  // test 2: rdm_operation_restricted + status_messages_generated
+            };
+            yield return new PayloadToParseBagData(
+                ERDM_Command.GET_COMMAND_RESPONSE,
+                ERDM_Parameter.SELFTEST_ENHANCED,
+                payload,
+                new Action<DataTreeBranch>((dataTreeBranch) =>
+                {
+                    AssertNoIssues(dataTreeBranch);
+                    var pids = GetChild(dataTreeBranch, "pids");
+                    Assert.That(pids.Children, Has.Length.EqualTo(2));
+                    var cap1 = GetChild(pids.Children![0], "self_test_capability");
+                    var cap2 = GetChild(pids.Children[1], "self_test_capability");
+                    using (Assert.EnterMultipleScope())
+                    {
+                        Assert.That(GetChild(cap1, "auto_termitates").Value, Is.True);
+                        Assert.That(GetChild(cap1, "rdm_operation_restricted").Value, Is.False);
+                        Assert.That(GetChild(cap2, "auto_termitates").Value, Is.False);
+                        Assert.That(GetChild(cap2, "rdm_operation_restricted").Value, Is.True);
+                        Assert.That(GetChild(cap2, "status_messages_generated").Value, Is.True);
+                    }
+                    AssertReverse(ERDM_Parameter.SELFTEST_ENHANCED, RDMSharp.Metadata.JSON.Command.ECommandDublicate.GetResponse, dataTreeBranch, payload);
+                }));
+        }
+        #endregion
+
+        #region FTC_INITIATE
+        {
+            byte[] payload = new byte[] { 0x00, 0x02, 0x01, 0x00, 0x00, 0x02 }; // session_id NO_SESSIONID_OFFERED, transfer_flags 0x0002 = download
+            yield return new PayloadToParseBagData(
+                ERDM_Command.GET_COMMAND,
+                ERDM_Parameter.FTC_INITIATE,
+                payload,
+                new Action<DataTreeBranch>((dataTreeBranch) =>
+                {
+                    AssertNoIssues(dataTreeBranch);
+                    var flags = GetChild(dataTreeBranch, "transfer_flags");
+                    using (Assert.EnterMultipleScope())
+                    {
+                        Assert.That(GetChild(dataTreeBranch, "session_id").Value, Is.EqualTo((byte)0));
+                        Assert.That(GetChild(flags, "test_mode").Value, Is.False);
+                        Assert.That(GetChild(flags, "download").Value, Is.True);
+                    }
+                    AssertReverse(ERDM_Parameter.FTC_INITIATE, RDMSharp.Metadata.JSON.Command.ECommandDublicate.GetRequest, dataTreeBranch, payload);
+                }));
+        }
+        {
+            // fixed 16 byte file_data followed by file_crc and packet_crc
+            byte[] payload = new byte[] {
+                0x01, 0x02, 0x01, 0x00,
+                0x00, 0x01,             // transfer_flags: test_mode
+                0x00, 0x00, 0x10, 0x00, // file_size 4096
+                0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
+                0xAB, 0xCD,             // file_crc
+                0x12, 0x34              // packet_crc
+            };
+            yield return new PayloadToParseBagData(
+                ERDM_Command.SET_COMMAND,
+                ERDM_Parameter.FTC_INITIATE,
+                payload,
+                new Action<DataTreeBranch>((dataTreeBranch) =>
+                {
+                    AssertNoIssues(dataTreeBranch);
+                    var flags = GetChild(dataTreeBranch, "transfer_flags");
+                    using (Assert.EnterMultipleScope())
+                    {
+                        Assert.That(GetChild(flags, "test_mode").Value, Is.True);
+                        Assert.That(GetChild(flags, "download").Value, Is.False);
+                        Assert.That(GetChild(dataTreeBranch, "file_size").Value, Is.EqualTo(4096u));
+                        Assert.That(GetChild(dataTreeBranch, "file_data").Value, Is.EqualTo(payload.Skip(10).Take(16).ToArray()));
+                        Assert.That(GetChild(dataTreeBranch, "file_crc").Value, Is.EqualTo((ushort)0xABCD));
+                        Assert.That(GetChild(dataTreeBranch, "packet_crc").Value, Is.EqualTo((ushort)0x1234));
+                    }
+                    AssertReverse(ERDM_Parameter.FTC_INITIATE, RDMSharp.Metadata.JSON.Command.ECommandDublicate.SetRequest, dataTreeBranch, payload);
+                }));
+        }
+        #endregion
+
+        #region FTC_COMMIT
+        {
+            byte[] payload = new byte[] { 0x05, 0x00, 0x03 }; // commit_flags 0x0003 = test_mode + download
+            yield return new PayloadToParseBagData(
+                ERDM_Command.SET_COMMAND,
+                ERDM_Parameter.FTC_COMMIT,
+                payload,
+                new Action<DataTreeBranch>((dataTreeBranch) =>
+                {
+                    AssertNoIssues(dataTreeBranch);
+                    var flags = GetChild(dataTreeBranch, "commit_flags");
+                    using (Assert.EnterMultipleScope())
+                    {
+                        Assert.That(GetChild(flags, "test_mode").Value, Is.True);
+                        Assert.That(GetChild(flags, "download").Value, Is.True);
+                    }
+                    AssertReverse(ERDM_Parameter.FTC_COMMIT, RDMSharp.Metadata.JSON.Command.ECommandDublicate.SetRequest, dataTreeBranch, payload);
+                }));
+        }
+        #endregion
+
+        #region FTC_FILELIST (32 bit bitField + fixed size null padded strings)
+        {
+            List<byte> bytes = new List<byte>();
+            bytes.Add(0x01);
+            bytes.AddRange(new byte[] { 0x00, 0x00, 0x01, 0x01 }); // accept_upload + nsc_no_interleave
+            bytes.AddRange(Padded("Firmware", 32));
+            bytes.AddRange(Padded("bin", 6));
+            bytes.Add(0x02);
+            bytes.AddRange(new byte[] { 0x00, 0x80, 0x00, 0x02 }); // accept_download + testmode_supported
+            bytes.AddRange(Padded("Config", 32));
+            bytes.AddRange(Padded("json", 6));
+            byte[] payload = bytes.ToArray();
+            yield return new PayloadToParseBagData(
+                ERDM_Command.GET_COMMAND_RESPONSE,
+                ERDM_Parameter.FTC_FILELIST,
+                payload,
+                new Action<DataTreeBranch>((dataTreeBranch) =>
+                {
+                    AssertNoIssues(dataTreeBranch);
+                    var files = GetChild(dataTreeBranch, "files");
+                    Assert.That(files.Children, Has.Length.EqualTo(2));
+                    var f1 = files.Children![0];
+                    var f2 = files.Children[1];
+                    var cap1 = GetChild(f1, "capabilities");
+                    var cap2 = GetChild(f2, "capabilities");
+                    using (Assert.EnterMultipleScope())
+                    {
+                        Assert.That(GetChild(f1, "file_id").Value, Is.EqualTo((byte)1));
+                        Assert.That(GetChild(f1, "file_description").Value, Is.EqualTo("Firmware"));
+                        Assert.That(GetChild(f1, "file_suffix").Value, Is.EqualTo("bin"));
+                        Assert.That(GetChild(cap1, "accept_upload").Value, Is.True);
+                        Assert.That(GetChild(cap1, "accept_download").Value, Is.False);
+                        Assert.That(GetChild(cap1, "nsc_no_interleave").Value, Is.True);
+                        Assert.That(GetChild(cap1, "testmode_supported").Value, Is.False);
+
+                        Assert.That(GetChild(f2, "file_id").Value, Is.EqualTo((byte)2));
+                        Assert.That(GetChild(f2, "file_description").Value, Is.EqualTo("Config"));
+                        Assert.That(GetChild(f2, "file_suffix").Value, Is.EqualTo("json"));
+                        Assert.That(GetChild(cap2, "accept_upload").Value, Is.False);
+                        Assert.That(GetChild(cap2, "accept_download").Value, Is.True);
+                        Assert.That(GetChild(cap2, "testmode_supported").Value, Is.True);
+                    }
+                    AssertReverse(ERDM_Parameter.FTC_FILELIST, RDMSharp.Metadata.JSON.Command.ECommandDublicate.GetResponse, dataTreeBranch, payload);
+                }));
+        }
+        #endregion
+
+        #region FTC_TRANSFER_UPLOAD (variable bytes followed by packet_crc)
+        {
+            byte[] payload = new byte[] {
+                0x01,                   // session_id
+                0x00, 0x00, 0x00, 0xE0, // data_offset 224
+                0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, // data (PDL - 7 = 8)
+                0xAB, 0xCD              // packet_crc
+            };
+            yield return new PayloadToParseBagData(
+                ERDM_Command.SET_COMMAND,
+                ERDM_Parameter.FTC_TRANSFER_UPLOAD,
+                payload,
+                new Action<DataTreeBranch>((dataTreeBranch) =>
+                {
+                    AssertNoIssues(dataTreeBranch);
+                    using (Assert.EnterMultipleScope())
+                    {
+                        Assert.That(GetChild(dataTreeBranch, "session_id").Value, Is.EqualTo((byte)1));
+                        Assert.That(GetChild(dataTreeBranch, "data_offset").Value, Is.EqualTo(224u));
+                        Assert.That(GetChild(dataTreeBranch, "data").Value, Is.EqualTo(new byte[] { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08 }));
+                        Assert.That(GetChild(dataTreeBranch, "packet_crc").Value, Is.EqualTo((ushort)0xABCD));
+                    }
+                    AssertReverse(ERDM_Parameter.FTC_TRANSFER_UPLOAD, RDMSharp.Metadata.JSON.Command.ECommandDublicate.SetRequest, dataTreeBranch, payload);
+                }));
+        }
+        #endregion
+
+        #region FTC_TRANSFER_DOWNLOAD (variable bytes followed by packet_crc)
+        {
+            byte[] payload = new byte[] {
+                0x03,                   // response_status STATUS_IN_PROGRESS
+                0x00, 0x00, 0x00, 0x00, // response_data
+                0x01,                   // session_id
+                0xDE, 0xAD, 0xBE, 0xEF, // data (PDL - 8 = 4)
+                0x12, 0x34              // packet_crc
+            };
+            yield return new PayloadToParseBagData(
+                ERDM_Command.GET_COMMAND_RESPONSE,
+                ERDM_Parameter.FTC_TRANSFER_DOWNLOAD,
+                payload,
+                new Action<DataTreeBranch>((dataTreeBranch) =>
+                {
+                    AssertNoIssues(dataTreeBranch);
+                    using (Assert.EnterMultipleScope())
+                    {
+                        Assert.That(GetChild(dataTreeBranch, "session_id").Value, Is.EqualTo((byte)1));
+                        Assert.That(GetChild(dataTreeBranch, "data").Value, Is.EqualTo(new byte[] { 0xDE, 0xAD, 0xBE, 0xEF }));
+                        Assert.That(GetChild(dataTreeBranch, "packet_crc").Value, Is.EqualTo((ushort)0x1234));
+                    }
+                    AssertReverse(ERDM_Parameter.FTC_TRANSFER_DOWNLOAD, RDMSharp.Metadata.JSON.Command.ECommandDublicate.GetResponse, dataTreeBranch, payload);
+                }));
+        }
+        #endregion
+
+        #region COMPONENT_SCOPE (fixed 63 octet string followed by further fields)
+        {
+            List<byte> bytes = new List<byte>();
+            bytes.AddRange(new byte[] { 0x00, 0x01 });             // scope_slot
+            bytes.AddRange(Padded("default", 63));                  // scope
+            bytes.Add(0x01);                                        // STATIC_CONFIG_IPV4
+            bytes.AddRange(new byte[] { 0xC0, 0xA8, 0x01, 0x0A });  // 192.168.1.10
+            bytes.AddRange(new byte[16]);                           // ::
+            bytes.AddRange(new byte[] { 0x15, 0x33 });              // port 5427
+            byte[] payload = bytes.ToArray();
+            foreach (var command in new[] { ERDM_Command.GET_COMMAND_RESPONSE, ERDM_Command.SET_COMMAND })
+            {
+                var commandDublicate = command == ERDM_Command.SET_COMMAND
+                    ? RDMSharp.Metadata.JSON.Command.ECommandDublicate.SetRequest
+                    : RDMSharp.Metadata.JSON.Command.ECommandDublicate.GetResponse;
+                yield return new PayloadToParseBagData(
+                    command,
+                    ERDM_Parameter.COMPONENT_SCOPE,
+                    payload,
+                    new Action<DataTreeBranch>((dataTreeBranch) =>
+                    {
+                        AssertNoIssues(dataTreeBranch);
+                        using (Assert.EnterMultipleScope())
+                        {
+                            Assert.That(GetChild(dataTreeBranch, "scope_slot").Value, Is.EqualTo((ushort)1));
+                            Assert.That(GetChild(dataTreeBranch, "scope").Value, Is.EqualTo("default"));
+                            Assert.That(GetChild(dataTreeBranch, "static_config_type").Value, Is.EqualTo((byte)1));
+                            Assert.That(GetChild(dataTreeBranch, "static_broker_ipv4_address").Value?.ToString(), Is.EqualTo("192.168.1.10"));
+                            Assert.That(GetChild(dataTreeBranch, "static_broker_port").Value, Is.EqualTo((ushort)5427));
+                        }
+                        AssertReverse(ERDM_Parameter.COMPONENT_SCOPE, commandDublicate, dataTreeBranch, payload);
+                    }));
+            }
+        }
+        #endregion
+
+        #region TCP_COMMS_STATUS (list of 87 octet entries)
+        {
+            List<byte> bytes = new List<byte>();
+            bytes.AddRange(Padded("default", 63));
+            bytes.AddRange(new byte[] { 0x0A, 0x00, 0x00, 0x01 });  // 10.0.0.1
+            bytes.AddRange(new byte[16]);
+            bytes.AddRange(new byte[] { 0x15, 0x33 });              // port 5427
+            bytes.AddRange(new byte[] { 0x00, 0x02 });              // 2 unhealthy events
+            bytes.AddRange(Padded("Ünïcödé-scope", 63));
+            bytes.AddRange(new byte[4]);
+            bytes.AddRange(new byte[] { 0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01 }); // fe80::1
+            bytes.AddRange(new byte[] { 0x00, 0x50 });              // port 80
+            bytes.AddRange(new byte[] { 0x00, 0x00 });
+            byte[] payload = bytes.ToArray();
+            yield return new PayloadToParseBagData(
+                ERDM_Command.GET_COMMAND_RESPONSE,
+                ERDM_Parameter.TCP_COMMS_STATUS,
+                payload,
+                new Action<DataTreeBranch>((dataTreeBranch) =>
+                {
+                    AssertNoIssues(dataTreeBranch);
+                    var entries = GetChild(dataTreeBranch, "entries");
+                    Assert.That(entries.Children, Has.Length.EqualTo(2));
+                    var e1 = entries.Children![0];
+                    var e2 = entries.Children[1];
+                    using (Assert.EnterMultipleScope())
+                    {
+                        Assert.That(GetChild(e1, "scope").Value, Is.EqualTo("default"));
+                        Assert.That(GetChild(e1, "broker_ipv4_address").Value?.ToString(), Is.EqualTo("10.0.0.1"));
+                        Assert.That(GetChild(e1, "broker_port").Value, Is.EqualTo((ushort)5427));
+                        Assert.That(GetChild(e1, "unhealthy_tcp_events").Value, Is.EqualTo((ushort)2));
+                        Assert.That(GetChild(e2, "scope").Value, Is.EqualTo("Ünïcödé-scope"));
+                        Assert.That(GetChild(e2, "broker_port").Value, Is.EqualTo((ushort)80));
+                        Assert.That(GetChild(e2, "unhealthy_tcp_events").Value, Is.EqualTo((ushort)0));
+                    }
+                    AssertReverse(ERDM_Parameter.TCP_COMMS_STATUS, RDMSharp.Metadata.JSON.Command.ECommandDublicate.GetResponse, dataTreeBranch, payload);
+                }));
+        }
+        {
+            byte[] payload = Padded("default", 63);
+            yield return new PayloadToParseBagData(
+                ERDM_Command.SET_COMMAND,
+                ERDM_Parameter.TCP_COMMS_STATUS,
+                payload,
+                new Action<DataTreeBranch>((dataTreeBranch) =>
+                {
+                    AssertNoIssues(dataTreeBranch);
+                    Assert.That(GetChild(dataTreeBranch, "scope").Value, Is.EqualTo("default"));
+                    AssertReverse(ERDM_Parameter.TCP_COMMS_STATUS, RDMSharp.Metadata.JSON.Command.ECommandDublicate.SetRequest, dataTreeBranch, payload);
+                }));
+        }
+        #endregion
+    }
+
+    private static byte[] Padded(string str, int length)
+    {
+        byte[] result = new byte[length];
+        byte[] strBytes = System.Text.Encoding.UTF8.GetBytes(str);
+        Array.Copy(strBytes, result, strBytes.Length);
+        return result;
+    }
+    private static DataTree GetChild(DataTreeBranch branch, string name)
+    {
+        Assert.That(branch.Children, Is.Not.Null);
+        var match = branch.Children.Where(c => c.Name == name).ToArray();
+        Assert.That(match, Has.Length.EqualTo(1), $"Child \"{name}\" not found");
+        return match[0];
+    }
+    private static DataTree GetChild(DataTree tree, string name)
+    {
+        Assert.That(tree.Children, Is.Not.Null, $"{tree.Name} has no children");
+        var match = tree.Children!.Where(c => c.Name == name).ToArray();
+        Assert.That(match, Has.Length.EqualTo(1), $"Child \"{name}\" not found in {tree.Name}");
+        return match[0];
+    }
+    private static void AssertNoIssues(DataTreeBranch branch)
+    {
+        Assert.That(branch.IsUnset, Is.False);
+        Assert.That(branch.IsEmpty, Is.False);
+        List<string> issues = new List<string>();
+        void collect(DataTree tree, string path)
+        {
+            path = $"{path}/{tree.Name}[{tree.Index}]";
+            if (tree.Issues != null)
+                issues.AddRange(tree.Issues.Select(i => $"{path}: {i}"));
+            if (tree.Children != null)
+                foreach (var child in tree.Children)
+                    collect(child, path);
+        }
+        foreach (var child in branch.Children)
+            collect(child, string.Empty);
+        Assert.That(issues, Is.Empty);
+    }
+    private static void AssertReverse(ERDM_Parameter parameter, RDMSharp.Metadata.JSON.Command.ECommandDublicate commandDublicate, DataTreeBranch branch, byte[] expectedPayload)
+    {
+        var define = MetadataFactory.GetDefine(new ParameterBag(parameter));
+        byte[] data = MetadataFactory.ParsePayloadToData(define, commandDublicate, branch).SelectMany(en => en).ToArray();
+        Assert.That(data, Is.EqualTo(expectedPayload), "Reverse (DataTree -> Payload) does not match the original payload");
+
     }
 
     public PayloadToParseBagData PayloadToParseBag { get; private set; }

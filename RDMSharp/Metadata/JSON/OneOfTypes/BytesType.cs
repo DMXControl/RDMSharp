@@ -215,6 +215,18 @@ public class BytesType : CommonPropertiesForNamed
             if (Extensions.ExtensionsManager.Instance.TryGetBytesParser(format, out Extensions.IBytesParser bytesParser))
                 return bytesParser.ParseToObject(ref data);
 
+            if (string.IsNullOrEmpty(format)) // raw bytes without a format
+            {
+                int length = data.Length;
+                if (MaxLength.HasValue && MaxLength.Value < length)
+                    length = (int)MaxLength.Value;
+                if (MinLength.HasValue && MinLength.Value > length)
+                    issueList.Add(new DataTreeIssue($"Data length falls shorts of {nameof(MinLength)}, the Data has {length}, but {nameof(MinLength)} is {MinLength}"));
+                byte[] rawBytes = data.Take(length).ToArray();
+                data = data.Skip(length).ToArray();
+                return rawBytes;
+            }
+
             object value = null;
             value = data;
             data = data.Skip(data.Length).ToArray();

@@ -456,7 +456,7 @@ public static partial class MetadataFactory
         {
             List<DataTree> tree = new List<DataTree>();
             for (int i = 0; i < command.ListOfFields.Length; i++)
-                tree.Add(command.ListOfFields[i].ParseDataToPayload(ref data));
+                tree.Add(OneOfTypes.ParseFieldDataToPayload(command.ListOfFields, i, ref data));
             return new DataTreeBranch(define, commandType, tree.ToArray());
         }
 
