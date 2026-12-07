@@ -48,6 +48,12 @@ public sealed class ModulesExtension : AbstractModulesExtension
         if (parameters.Contains(ERDM_Parameter.LIST_INTERFACES))
             _modules.Add(typeof(InterfaceModule));
 
+        if (parameters.Contains(ERDM_Parameter.IPV4_DEFAULT_ROUTE) ||
+            parameters.Contains(ERDM_Parameter.DNS_IPV4_NAME_SERVER) ||
+            parameters.Contains(ERDM_Parameter.DNS_HOSTNAME) ||
+            parameters.Contains(ERDM_Parameter.DNS_DOMAIN_NAME))
+            _modules.Add(typeof(DnsModule));
+
         if (parameters.Contains(ERDM_Parameter.MANUFACTURER_LABEL))
             _modules.Add(typeof(ManufacturerLabelModule));
 
@@ -114,6 +120,12 @@ public sealed class ModulesExtension : AbstractModulesExtension
 
         if (parameters.Contains(ERDM_Parameter.CURVE))
             _modules.Add(typeof(CurveModule));
+
+        // a device can support a part of the dimmer only (e.g. DIMMER_INFO and MAXIMUM_LEVEL)
+        if (parameters.Contains(ERDM_Parameter.DIMMER_INFO) ||
+            parameters.Contains(ERDM_Parameter.MINIMUM_LEVEL) ||
+            parameters.Contains(ERDM_Parameter.MAXIMUM_LEVEL))
+            _modules.Add(typeof(DimmerModule));
 
         if (parameters.Contains(ERDM_Parameter.OUTPUT_RESPONSE_TIME))
             _modules.Add(typeof(OutputResponseTimeModule));

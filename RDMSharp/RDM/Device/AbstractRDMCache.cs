@@ -353,9 +353,14 @@ public abstract class AbstractRDMCache : IDisposable
                     }
                     return true;
                 }
-                updateParameterValuesDataTreeBranch(new ParameterDataCacheBag(ptpProcess.ParameterBag.PID), dataTreeBranch);
+                // an indexed parameter (the SET carries the index the GET asks for, e.g. DNS_IPV4_NAME_SERVER): the SET is the entry
+                // of that index, not the whole list
+                object index = indexOfSet(parameterBag.PID, define, dataTreeBranch);
+                updateParameterValuesDataTreeBranch(index is null ? new ParameterDataCacheBag(ptpProcess.ParameterBag.PID) : new ParameterDataCacheBag(ptpProcess.ParameterBag.PID, index), dataTreeBranch);
                 if (this.ParameterValues.TryGetValue(parameterBag.PID, out object cacheValue))
                 {
+                    if (index is not null && cacheValue is ConcurrentDictionary<object, object> indexed)
+                        indexed.TryGetValue(index, out cacheValue);
                     if (!ValuesEqual(value, cacheValue))
                         throw new Exception($"Failed to set parameter {parameterBag.PID} with value {value}, cache value is {cacheValue}");
                 }
@@ -366,6 +371,41 @@ public abstract class AbstractRDMCache : IDisposable
         }
         //}
         return false;
+    }
+
+    /// <summary>
+    /// The index a SET of an indexed parameter is for: the value of the field the GET request asks with (one field, also part of the
+    /// SET). <c>null</c> for a parameter the cache does not hold by index.
+    /// </summary>
+    private object indexOfSet(ERDM_Parameter parameter, MetadataJSONObjectDefine define, DataTreeBranch set)
+    {
+        if (!this.parameterValues.TryGetValue(parameter, out object current) || current is not ConcurrentDictionary<object, object>)
+            return null;
+        if (!define.GetRequest.HasValue || define.GetRequest.Value.ListOfFields.Length != 1 || set.Children is null)
+            return null;
+        string name = define.GetRequest.Value.ListOfFields[0].ObjectType.Name;
+        foreach (var child in set.Children)
+            if (string.Equals(child.Name, name))
+                return child.Value;
+        return null;
+    }
+
+    /// <summary>
+    /// The number of indexes of the range of <paramref name="intType"/> (in its own type, the loop counts with it): a range from 0
+    /// (e.g. DNS_IPV4_NAME_SERVER 0 to 2) has one more than its maximum. The maximum, if the count does not fit into the type.
+    /// </summary>
+    private static IComparable indexCount(Metadata.JSON.OneOfTypes.IIntegerType intType)
+    {
+        object max = intType.GetMaximum();
+        try
+        {
+            decimal count = Convert.ToDecimal(max) - Convert.ToDecimal(intType.GetMinimum()) + 1;
+            return (IComparable)Convert.ChangeType(count, max.GetType());
+        }
+        catch (Exception e) when (e is OverflowException or InvalidCastException)
+        {
+            return (IComparable)max;
+        }
     }
 
     protected async Task<byte> requestGetParameterWithEmptyPayload(ParameterBag parameterBag, MetadataJSONObjectDefine define, UID uid, SubDevice subDevice)
@@ -436,7 +476,7 @@ public abstract class AbstractRDMCache : IDisposable
                             //    break;
                             default:
                                 Logger?.LogDebug($"No {nameof(dependecyValue)} found for {parameterBag.PID}");
-                                dependecyValue = (IComparable)intType.GetMaximum();
+                                dependecyValue = indexCount(intType);
                                 break;
                         }
                     }
