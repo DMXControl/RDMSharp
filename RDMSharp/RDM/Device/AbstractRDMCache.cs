@@ -441,7 +441,7 @@ public abstract class AbstractRDMCache : IDisposable
 
     protected async Task<RequestResult> requestGetParameterWithPayload(ParameterBag parameterBag, MetadataJSONObjectDefine define, UID uid, SubDevice subDevice, object i = null)
     {
-        if (transferSteps.Contains(parameterBag.PID))
+        if (transferSteps.Contains(MetadataFactory.PayloadParameterOf(parameterBag.ManufacturerID, parameterBag.PID)))
             return new RequestResult(0);
         define.GetCommand(Metadata.JSON.Command.ECommandDublicate.GetRequest, out var cmd);
         var req = cmd.Value.GetRequiredProperties();

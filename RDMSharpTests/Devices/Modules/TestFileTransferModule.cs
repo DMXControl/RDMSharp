@@ -272,6 +272,136 @@ public class TestFileTransferModule
         }
     }
 
+    /// <summary>
+    /// A responder built on a draft of the standard (version 0.3): it answers the requests of version 1.0 with FTCVERSION_ERROR and its version,
+    /// the controller asks again with that version and keeps it for the following transfers.
+    /// </summary>
+    [Test, Retry(3)]
+    public async Task TestRemoteDevice_ResponderOfAnotherVersion()
+    {
+        generated!.Dispose();
+        generated = new FtcMockDevice(DEVCIE_UID, new FileTransferModule(new[] { firmware(), log() }, new FtcTiming { TransferBlockSize = 100, CommitTime = 50 })
+        {
+            ResponderVersionMajor = 0,
+            ResponderVersionMinor = 3,
+        });
+        while (!generated.IsInitialized)
+            await Task.Delay(100);
+
+        var refused = initiateGet(1, false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(refused.ResponseStatus, Is.EqualTo(ERDM_FtcResponseStatus.FTCVERSION_ERROR));
+            Assert.That(refused.ResponseData, Is.EqualTo(0x00000003u), "major << 16 | minor");
+        }
+
+        using MockDevice mockDevice = new MockDevice(DEVCIE_UID);
+        while (!mockDevice.IsInitialized)
+            await Task.Delay(100);
+        var module = mockDevice.Modules.OfType<FileTransferModule>().Single();
+        await Wait.UntilAsync(() => module.FileList.Count == 2);
+        Assert.That(module.RequestVersion, Is.EqualTo("1.0"));
+
+        var check = await module.GetTransferParametersAsync(1);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(check.ResponseStatus, Is.EqualTo(ERDM_FtcResponseStatus.STATUS_OK));
+            Assert.That(check.VersionMajor, Is.EqualTo(0));
+            Assert.That(check.VersionMinor, Is.EqualTo(3));
+            Assert.That(module.RequestVersion, Is.EqualTo("0.3"));
+        }
+
+        byte[] file = firmwareFile(345);
+        var upload = await module.UploadAsync(1, file);
+        Assert.That(upload.Success, Is.True, upload.Message);
+        Assert.That(ftc.Files[0].Content, Is.EqualTo(file));
+
+        var download = await module.DownloadAsync(2);
+        Assert.That(download.Success, Is.True, download.Message);
+        Assert.That(download.Data, Is.EqualTo(LOG));
+    }
+
+    /// <summary>The first request of a transfer is SET:FTC_INITIATE (no GET before): the version is learned there as well.</summary>
+    [Test, Retry(3)]
+    public async Task TestRemoteDevice_ResponderOfAnotherVersion_UploadFirst()
+    {
+        generated!.Dispose();
+        generated = new FtcMockDevice(DEVCIE_UID, new FileTransferModule(new[] { firmware(), log() }, new FtcTiming { TransferBlockSize = 100, CommitTime = 50 })
+        {
+            ResponderVersionMajor = 0,
+            ResponderVersionMinor = 3,
+        });
+        while (!generated.IsInitialized)
+            await Task.Delay(100);
+
+        using MockDevice mockDevice = new MockDevice(DEVCIE_UID);
+        while (!mockDevice.IsInitialized)
+            await Task.Delay(100);
+        var module = mockDevice.Modules.OfType<FileTransferModule>().Single();
+        await Wait.UntilAsync(() => module.FileList.Count == 2);
+
+        byte[] file = firmwareFile(250);
+        var upload = await module.UploadAsync(1, file);
+        Assert.That(upload.Success, Is.True, upload.Message);
+        Assert.That(module.RequestVersion, Is.EqualTo("0.3"));
+        Assert.That(ftc.Files[0].Content, Is.EqualTo(file));
+    }
+
+    /// <summary>Manufacturer specific parameters with the Parameter Data of FTC (a manufacturer that used them before the standard).</summary>
+    private static readonly FtcParameterSet MANUFACTURER_PARAMETERS = new FtcParameterSet(
+        (ERDM_Parameter)0x8F00, (ERDM_Parameter)0x8F01, (ERDM_Parameter)0x8F05, (ERDM_Parameter)0x8F02, (ERDM_Parameter)0x8F03, (ERDM_Parameter)0x8F04);
+
+    private sealed class ManufacturerFileTransferModule : AbstractFileTransferModule
+    {
+        public ManufacturerFileTransferModule(IEnumerable<FtcFile> files, FtcTiming timing) : base(MANUFACTURER_PARAMETERS, "ManufacturerFileTransfer", files, timing)
+        {
+        }
+        public ManufacturerFileTransferModule(AbstractRemoteRDMDevice device) : base(MANUFACTURER_PARAMETERS, device, "ManufacturerFileTransfer")
+        {
+        }
+    }
+
+    /// <summary>
+    /// A module on manufacturer parameters registered with the Parameter Data of the FTC parameters: its file list is read, an upload and a
+    /// download work, the transfer steps are not read as values.
+    /// </summary>
+    [Test, Retry(3)]
+    public async Task TestRemoteDevice_ManufacturerParameters()
+    {
+        // a manufacturer of its own: the device model (supported parameters) is kept per manufacturer and model
+        var uid = new UID((ushort)(DEVCIE_UID.ManufacturerID + 1), 556);
+        var manufacturer = (EManufacturer)uid.ManufacturerID;
+        var standard = FtcParameterSet.Standard;
+        foreach (var (own, of) in MANUFACTURER_PARAMETERS.All.Zip(standard.All))
+            MetadataFactory.RegisterPayloadOfStandardParameter(manufacturer, own, of);
+        Assert.That(MetadataFactory.GetDefine(new ParameterBag((ERDM_Parameter)0x8F04, uid.ManufacturerID))?.PID, Is.EqualTo((ushort)ERDM_Parameter.FTC_FILELIST));
+
+        generated!.Dispose();
+        generated = new FtcMockDevice(uid, new ManufacturerFileTransferModule(new[] { firmware(), log() }, new FtcTiming { TransferBlockSize = 100, CommitTime = 50 }));
+        while (!generated.IsInitialized)
+            await Task.Delay(100);
+        var responder = generated.Modules.OfType<ManufacturerFileTransferModule>().Single();
+
+        using MockDevice mockDevice = new MockDevice(uid);
+        while (!mockDevice.IsInitialized)
+            await Task.Delay(100);
+        Assert.That(mockDevice.Modules.OfType<FileTransferModule>(), Is.Empty, "no FTC parameters of the standard");
+        var module = new ManufacturerFileTransferModule(mockDevice);
+        module.ApplyCachedValues();
+        await Wait.UntilAsync(() => module.FileList.Count == 2);
+        await Wait.UntilAsync(() => mockDevice.AllDataPulled);
+        Assert.That(mockDevice.GetAllParameterValues().Keys, Has.None.AnyOf((ERDM_Parameter)0x8F00, (ERDM_Parameter)0x8F01, (ERDM_Parameter)0x8F02, (ERDM_Parameter)0x8F05));
+
+        byte[] file = firmwareFile(456);
+        var upload = await module.UploadAsync(1, file);
+        Assert.That(upload.Success, Is.True, upload.Message);
+        Assert.That(responder.Files[0].Content, Is.EqualTo(file));
+
+        var download = await module.DownloadAsync(2);
+        Assert.That(download.Success, Is.True, download.Message);
+        Assert.That(download.Data, Is.EqualTo(LOG));
+    }
+
     private static byte[] firmwareFile(int length) => Enumerable.Range(0, length).Select(i => i == 0 ? (byte)0xEC : (byte)(i * 13)).ToArray();
 
     private static FtcInitiateSetRequest initiateRequest(byte session, byte fileId, byte[] file, bool download = false, ushort? fileCrc = null)
@@ -318,7 +448,7 @@ public class TestFileTransferModule
 
     class FtcMockDevice : MockGeneratedDevice1
     {
-        public FtcMockDevice(UID uid, FileTransferModule module) : base(uid, new IModule[] { module })
+        public FtcMockDevice(UID uid, AbstractFileTransferModule module) : base(uid, new IModule[] { module })
         {
         }
     }

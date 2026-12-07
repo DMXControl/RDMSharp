@@ -329,7 +329,7 @@ public readonly struct DataTreeBranch : IEquatable<DataTreeBranch>
 
     public static DataTreeBranch FromObject(object obj, object key, ParameterBag parameterBag, ERDM_Command command)
     {
-        var result = FromObject(obj, key, command, parameterBag.PID);
+        var result = FromObject(obj, key, command, MetadataFactory.PayloadParameterOf(parameterBag.ManufacturerID, parameterBag.PID));
         if (!result.IsUnset && result.Children is not null)
             result = nameListItems(result, parameterBag, command);
         if (result.IsUnset)

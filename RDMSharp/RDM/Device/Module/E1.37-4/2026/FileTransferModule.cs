@@ -43,8 +43,45 @@ public sealed record FtcTransferResult(
     UID? ExpectedUid = null,
     ushort? FileCrc = null);
 
+/// <summary>The six parameters of File Transfer Control: those of the standard (<see cref="Standard"/>) or of a manufacturer with the same Parameter Data.</summary>
+public sealed record FtcParameterSet(
+    ERDM_Parameter Initiate,
+    ERDM_Parameter TransferUpload,
+    ERDM_Parameter TransferDownload,
+    ERDM_Parameter Commit,
+    ERDM_Parameter Cancel,
+    ERDM_Parameter FileList)
+{
+    /// <summary>FTC_INITIATE, FTC_TRANSFER_UPLOAD, FTC_TRANSFER_DOWNLOAD, FTC_COMMIT, FTC_CANCEL and FTC_FILELIST of E1.37-4.</summary>
+    public static readonly FtcParameterSet Standard = new FtcParameterSet(
+        ERDM_Parameter.FTC_INITIATE,
+        ERDM_Parameter.FTC_TRANSFER_UPLOAD,
+        ERDM_Parameter.FTC_TRANSFER_DOWNLOAD,
+        ERDM_Parameter.FTC_COMMIT,
+        ERDM_Parameter.FTC_CANCEL,
+        ERDM_Parameter.FTC_FILELIST);
+
+    public ERDM_Parameter[] All => new[] { Initiate, TransferUpload, Commit, Cancel, FileList, TransferDownload };
+}
+
+/// <summary>File Transfer Control with the parameters of E1.37-4 (<see cref="FtcParameterSet.Standard"/>).</summary>
+public sealed class FileTransferModule : AbstractFileTransferModule
+{
+    /// <summary>A generated device with <paramref name="files"/>.</summary>
+    public FileTransferModule(IEnumerable<FtcFile> files, FtcTiming timing = null) : base(FtcParameterSet.Standard, "FileTransfer", files, timing)
+    {
+    }
+
+    /// <summary>A remote device.</summary>
+    public FileTransferModule(AbstractRemoteRDMDevice device) : base(FtcParameterSet.Standard, device, "FileTransfer")
+    {
+    }
+}
+
 /// <summary>
-/// File Transfer Control (E1.37-4): uploads files to a device (e.g. firmware) and downloads files from it.
+/// File Transfer Control (E1.37-4): uploads files to a device (e.g. firmware) and downloads files from it. The parameters are those of
+/// <see cref="FtcParameters"/>: a manufacturer whose devices use other parameters with the Parameter Data of the standard derives its own
+/// module (the defines of its parameters are those of the standard, see <see cref="MetadataFactory.RegisterPayloadOfStandardParameter"/>).
 /// <para>
 /// A generated device answers FTC_INITIATE, FTC_TRANSFER_UPLOAD, FTC_COMMIT, FTC_CANCEL and FTC_TRANSFER_DOWNLOAD for its <see cref="FtcFile"/>s
 /// (FTC_FILELIST is answered from its value). An upload that is committed (not in test mode) becomes the content of the file and is
@@ -56,7 +93,7 @@ public sealed record FtcTransferResult(
 /// transfer fails or is cancelled. The progress is in <see cref="State"/>, <see cref="BytesTransferred"/> and <see cref="TotalBytes"/>.
 /// </para>
 /// </summary>
-public sealed class FileTransferModule : AbstractParameterIDModule
+public abstract class AbstractFileTransferModule : AbstractParameterIDModule
 {
     public const byte VersionMajor = 1;
     public const byte VersionMinor = 0;
@@ -69,15 +106,8 @@ public sealed class FileTransferModule : AbstractParameterIDModule
     public const byte MaxDownloadBlockSize = 223;
     public static readonly TimeSpan FailsafeTime = TimeSpan.FromMinutes(10);
 
-    private static readonly ERDM_Parameter[] parameters =
-    {
-        ERDM_Parameter.FTC_INITIATE,
-        ERDM_Parameter.FTC_TRANSFER_UPLOAD,
-        ERDM_Parameter.FTC_COMMIT,
-        ERDM_Parameter.FTC_CANCEL,
-        ERDM_Parameter.FTC_FILELIST,
-        ERDM_Parameter.FTC_TRANSFER_DOWNLOAD,
-    };
+    /// <summary>The parameters the module uses.</summary>
+    public FtcParameterSet FtcParameters { get; }
 
     public override string DisplayName => "File Transfer";
 
@@ -97,8 +127,10 @@ public sealed class FileTransferModule : AbstractParameterIDModule
     public FtcTiming Timing { get; }
 
     /// <summary>A generated device with <paramref name="files"/>.</summary>
-    public FileTransferModule(IEnumerable<FtcFile> files, FtcTiming timing = null) : base("FileTransfer", parameters)
+    protected AbstractFileTransferModule(FtcParameterSet ftcParameters, string name, IEnumerable<FtcFile> files, FtcTiming timing = null)
+        : base(name, (ftcParameters ?? throw new ArgumentNullException(nameof(ftcParameters))).All)
     {
+        FtcParameters = ftcParameters;
         this.files.AddRange(files ?? throw new ArgumentNullException(nameof(files)));
         if (this.files.Count == 0)
             throw new ArgumentException("At least one file", nameof(files));
@@ -111,20 +143,51 @@ public sealed class FileTransferModule : AbstractParameterIDModule
     }
 
     /// <summary>A remote device.</summary>
-    public FileTransferModule(AbstractRemoteRDMDevice device) : base(device, "FileTransfer", parameters)
+    protected AbstractFileTransferModule(FtcParameterSet ftcParameters, AbstractRemoteRDMDevice device, string name)
+        : base(device, name, (ftcParameters ?? throw new ArgumentNullException(nameof(ftcParameters))).All)
     {
+        FtcParameters = ftcParameters;
+    }
+
+    /// <summary>
+    /// The FTC version a generated device answers with (default <see cref="VersionMajor"/>.<see cref="VersionMinor"/>), e.g. 0.3 to act like a
+    /// device built on a draft of the standard: a request of another major version is answered with FTCVERSION_ERROR and this version.
+    /// </summary>
+    public byte ResponderVersionMajor { get; init; } = VersionMajor;
+    /// <inheritdoc cref="ResponderVersionMajor"/>
+    public byte ResponderVersionMinor { get; init; } = VersionMinor;
+
+    private (byte Major, byte Minor) version = (VersionMajor, VersionMinor);
+    /// <summary>
+    /// The FTC version the requests to the responder carry: <see cref="VersionMajor"/>.<see cref="VersionMinor"/> until the responder answers
+    /// FTCVERSION_ERROR with the version it speaks (a device built on a draft of the standard, e.g. 0.3), then that one.
+    /// </summary>
+    public string RequestVersion => $"{version.Major}.{version.Minor}";
+
+    /// <summary>The version a responder names with FTCVERSION_ERROR (ResponseData: major &lt;&lt; 16 | minor), <c>false</c> for none or the one tried.</summary>
+    private bool takeVersionOf(FtcInitiateResponse response)
+    {
+        if (response?.ResponseStatus != ERDM_FtcResponseStatus.FTCVERSION_ERROR || response.ResponseData == 0)
+            return false;
+        var named = ((byte)(response.ResponseData >> 16), (byte)response.ResponseData);
+        if (named == version)
+            return false;
+        Logger?.LogInformation($"FTC of {ParentRemoteDevice?.UID}: the responder speaks version {named.Item1}.{named.Item2}, not {version.Major}.{version.Minor}");
+        version = named;
+        OnPropertyChanged(nameof(RequestVersion));
+        return true;
     }
 
     private static FtcFileListEntry toEntry(FtcFile file) => new FtcFileListEntry(file.FileId, file.Capabilities, file.Description, file.Suffix);
 
     protected override void OnParentGeneratedDeviceChanged(AbstractGeneratedRDMDevice device)
     {
-        device.setParameterValue(ERDM_Parameter.FTC_FILELIST, fileList);
+        device.setParameterValue(FtcParameters.FileList, fileList);
     }
 
     protected override void ParameterChanged(ERDM_Parameter parameter, object newValue, object index)
     {
-        if (parameter != ERDM_Parameter.FTC_FILELIST)
+        if (parameter != FtcParameters.FileList)
             return;
         var entries = newValue switch
         {
@@ -174,14 +237,11 @@ public sealed class FileTransferModule : AbstractParameterIDModule
     {
         if (ParentGeneratedDevice is null)
             return false;
-        return parameter switch
-        {
-            ERDM_Parameter.FTC_INITIATE or ERDM_Parameter.FTC_TRANSFER_UPLOAD or ERDM_Parameter.FTC_COMMIT
-                => command is ERDM_Command.GET_COMMAND or ERDM_Command.SET_COMMAND,
-            ERDM_Parameter.FTC_CANCEL => command is ERDM_Command.GET_COMMAND or ERDM_Command.SET_COMMAND,
-            ERDM_Parameter.FTC_TRANSFER_DOWNLOAD => command is ERDM_Command.GET_COMMAND or ERDM_Command.SET_COMMAND,
-            _ => false, // FTC_FILELIST: from its value
-        };
+        var p = FtcParameters;
+        // FTC_FILELIST: from its value
+        bool handled = parameter == p.Initiate || parameter == p.TransferUpload || parameter == p.Commit
+            || parameter == p.Cancel || parameter == p.TransferDownload;
+        return handled && command is ERDM_Command.GET_COMMAND or ERDM_Command.SET_COMMAND;
     }
 
     protected override RDMMessage handleRequest(RDMMessage message)
@@ -192,17 +252,17 @@ public sealed class FileTransferModule : AbstractParameterIDModule
         lock (sessionLock)
         {
             dropIdleSession();
-            return (message.Parameter, message.Command) switch
-            {
-                (ERDM_Parameter.FTC_INITIATE, ERDM_Command.GET_COMMAND) => getInitiate(message),
-                (ERDM_Parameter.FTC_INITIATE, ERDM_Command.SET_COMMAND) => setInitiate(message),
-                (ERDM_Parameter.FTC_TRANSFER_UPLOAD, ERDM_Command.SET_COMMAND) => setTransferUpload(message),
-                (ERDM_Parameter.FTC_TRANSFER_UPLOAD, ERDM_Command.GET_COMMAND) => getTransferUpload(message),
-                (ERDM_Parameter.FTC_COMMIT, _) => commit(message),
-                (ERDM_Parameter.FTC_CANCEL, ERDM_Command.SET_COMMAND) => cancel(message),
-                (ERDM_Parameter.FTC_TRANSFER_DOWNLOAD, ERDM_Command.GET_COMMAND) => transferDownload(message),
-                _ => nack(message, ERDM_NackReason.UNSUPPORTED_COMMAND_CLASS),
-            };
+            var p = FtcParameters;
+            var parameter = message.Parameter;
+            bool get = message.Command == ERDM_Command.GET_COMMAND, set = message.Command == ERDM_Command.SET_COMMAND;
+            if (parameter == p.Initiate && get) return getInitiate(message);
+            if (parameter == p.Initiate && set) return setInitiate(message);
+            if (parameter == p.TransferUpload && set) return setTransferUpload(message);
+            if (parameter == p.TransferUpload && get) return getTransferUpload(message);
+            if (parameter == p.Commit) return commit(message);
+            if (parameter == p.Cancel && set) return cancel(message);
+            if (parameter == p.TransferDownload && get) return transferDownload(message);
+            return nack(message, ERDM_NackReason.UNSUPPORTED_COMMAND_CLASS);
         }
     }
 
@@ -231,7 +291,7 @@ public sealed class FileTransferModule : AbstractParameterIDModule
     {
         var capabilities = file?.Capabilities ?? files.Aggregate(ERDM_FtcCapabilities.NONE, (c, f) => c | f.Capabilities);
         byte blockSize = download ? Math.Min(Timing.TransferBlockSize, MaxDownloadBlockSize) : Timing.TransferBlockSize;
-        return new FtcInitiateResponse(status, data, sessionId, fileId, VersionMajor, VersionMinor, fileSize, capabilities, dataOffset, blockSize,
+        return new FtcInitiateResponse(status, data, sessionId, fileId, ResponderVersionMajor, ResponderVersionMinor, fileSize, capabilities, dataOffset, blockSize,
             Timing.InitialDelayTime, Timing.InterPacketDelayTime,
             download ? 0 : Timing.AccumulatedByteCount, download ? (ushort)0 : Timing.AccumulatedByteDelayTime,
             Timing.ValidationDelayTime, download ? (ushort)0 : Timing.MaxInterPacketDelayTime);
@@ -243,8 +303,8 @@ public sealed class FileTransferModule : AbstractParameterIDModule
             return nack(message, ERDM_NackReason.FORMAT_ERROR);
         if (request.SessionId != 0)
             return respond(message, initiateResponse(ERDM_FtcResponseStatus.SESSIONID_MISMATCH, pair(request.SessionId, 0), 0, request.FileId, null, request.Download, 0, 0));
-        if (request.VersionMajor != VersionMajor)
-            return respond(message, initiateResponse(ERDM_FtcResponseStatus.FTCVERSION_ERROR, pair(VersionMajor, VersionMinor), 0, request.FileId, null, request.Download, 0, 0));
+        if (request.VersionMajor != ResponderVersionMajor)
+            return respond(message, initiateResponse(ERDM_FtcResponseStatus.FTCVERSION_ERROR, pair(ResponderVersionMajor, ResponderVersionMinor), 0, request.FileId, null, request.Download, 0, 0));
         // an active session: its SessionID, FileID and offset (a controller can continue it)
         if (session is Session s)
         {
@@ -271,8 +331,8 @@ public sealed class FileTransferModule : AbstractParameterIDModule
         if (FtcCrc.CalculatePacketCrc(message.ParameterData) != request.PacketCrc
             && files.Any(f => f.Capabilities.HasFlag(ERDM_FtcCapabilities.PROCESS_PACKETCRC)))
             return respond(message, refuse(ERDM_FtcResponseStatus.PACKET_CRC_ERROR, pair(request.PacketCrc, FtcCrc.CalculatePacketCrc(message.ParameterData))));
-        if (request.VersionMajor != VersionMajor)
-            return respond(message, refuse(ERDM_FtcResponseStatus.FTCVERSION_ERROR, pair(VersionMajor, VersionMinor)));
+        if (request.VersionMajor != ResponderVersionMajor)
+            return respond(message, refuse(ERDM_FtcResponseStatus.FTCVERSION_ERROR, pair(ResponderVersionMajor, ResponderVersionMinor)));
 
         // a new SET:FTC_INITIATE ends a session that is still open
         session = null;
@@ -650,8 +710,12 @@ public sealed class FileTransferModule : AbstractParameterIDModule
     public async Task<FtcInitiateResponse> GetTransferParametersAsync(byte fileId = NoFileId, bool download = false, CancellationToken ct = default)
     {
         ensureRemote();
-        return await request<FtcInitiateResponse>(ERDM_Command.GET_COMMAND, ERDM_Parameter.FTC_INITIATE,
-            new FtcInitiateGetRequest(0, fileId, VersionMajor, VersionMinor, false, download), ct).ConfigureAwait(false);
+        var response = await request<FtcInitiateResponse>(ERDM_Command.GET_COMMAND, FtcParameters.Initiate,
+            new FtcInitiateGetRequest(0, fileId, version.Major, version.Minor, false, download), ct).ConfigureAwait(false);
+        if (takeVersionOf(response))
+            response = await request<FtcInitiateResponse>(ERDM_Command.GET_COMMAND, FtcParameters.Initiate,
+                new FtcInitiateGetRequest(0, fileId, version.Major, version.Minor, false, download), ct).ConfigureAwait(false);
+        return response;
     }
 
     private FtcTransferResult fail(string message, ERDM_FtcResponseStatus? status = null, uint data = 0)
@@ -735,7 +799,7 @@ public sealed class FileTransferModule : AbstractParameterIDModule
         {
             ct.ThrowIfCancellationRequested();
             byte[] chunk = file.Skip((int)offset).Take(blockSize).ToArray();
-            var response = await request<FtcTransferUploadResponse>(ERDM_Command.SET_COMMAND, ERDM_Parameter.FTC_TRANSFER_UPLOAD,
+            var response = await request<FtcTransferUploadResponse>(ERDM_Command.SET_COMMAND, FtcParameters.TransferUpload,
                 uploadPacket(SessionId, offset, chunk), ct).ConfigureAwait(false);
             if (response is null)
                 return fail($"No response to SET:FTC_TRANSFER_UPLOAD at offset {offset}");
@@ -808,7 +872,7 @@ public sealed class FileTransferModule : AbstractParameterIDModule
     {
         for (int polls = 0; polls < 100; polls++)
         {
-            var progress = await request<FtcTransferUploadResponse>(ERDM_Command.GET_COMMAND, ERDM_Parameter.FTC_TRANSFER_UPLOAD, SessionId, ct).ConfigureAwait(false);
+            var progress = await request<FtcTransferUploadResponse>(ERDM_Command.GET_COMMAND, FtcParameters.TransferUpload, SessionId, ct).ConfigureAwait(false);
             if (progress?.ResponseStatus != ERDM_FtcResponseStatus.STATUS_IN_PROGRESS)
                 return progress;
             await delay(Math.Max(1, progress.ResponseData), ct).ConfigureAwait(false);
@@ -826,7 +890,7 @@ public sealed class FileTransferModule : AbstractParameterIDModule
         FtcCommitResponse validated = null;
         for (int polls = 0; polls < 100; polls++)
         {
-            validated = await request<FtcCommitResponse>(ERDM_Command.GET_COMMAND, ERDM_Parameter.FTC_COMMIT, commitRequest, ct).ConfigureAwait(false);
+            validated = await request<FtcCommitResponse>(ERDM_Command.GET_COMMAND, FtcParameters.Commit, commitRequest, ct).ConfigureAwait(false);
             if (validated?.ResponseStatus != ERDM_FtcResponseStatus.STATUS_IN_PROGRESS)
                 break;
             await delay(Math.Max(1, validated.ResponseData), ct).ConfigureAwait(false);
@@ -844,7 +908,7 @@ public sealed class FileTransferModule : AbstractParameterIDModule
         }
 
         State = EFtcTransferState.Committing;
-        var committed = await request<FtcCommitResponse>(ERDM_Command.SET_COMMAND, ERDM_Parameter.FTC_COMMIT, commitRequest, ct).ConfigureAwait(false);
+        var committed = await request<FtcCommitResponse>(ERDM_Command.SET_COMMAND, FtcParameters.Commit, commitRequest, ct).ConfigureAwait(false);
         if (committed is null)
             return fail("No response to SET:FTC_COMMIT");
         if (committed.ResponseStatus != ERDM_FtcResponseStatus.STATUS_OK)
@@ -877,12 +941,12 @@ public sealed class FileTransferModule : AbstractParameterIDModule
 
     private async Task<FtcInitiateResponse> initiate(byte fileId, bool testMode, bool download, uint fileSize, byte[] fileData, ushort fileCrc, CancellationToken ct)
     {
-        var response = await request<FtcInitiateResponse>(ERDM_Command.SET_COMMAND, ERDM_Parameter.FTC_INITIATE,
-            initiatePacket(SessionId, fileId, VersionMajor, VersionMinor, testMode, download, fileSize, fileData, fileCrc), ct).ConfigureAwait(false);
+        var response = await request<FtcInitiateResponse>(ERDM_Command.SET_COMMAND, FtcParameters.Initiate,
+            initiatePacket(SessionId, fileId, version.Major, version.Minor, testMode, download, fileSize, fileData, fileCrc), ct).ConfigureAwait(false);
         // devices built on a draft of the standard (e.g. 0.3) name their version in ResponseData (major << 16 | minor), once more with it
-        if (response?.ResponseStatus == ERDM_FtcResponseStatus.FTCVERSION_ERROR && response.ResponseData != 0)
-            response = await request<FtcInitiateResponse>(ERDM_Command.SET_COMMAND, ERDM_Parameter.FTC_INITIATE,
-                initiatePacket(SessionId, fileId, (byte)(response.ResponseData >> 16), (byte)response.ResponseData, testMode, download, fileSize, fileData, fileCrc), ct).ConfigureAwait(false);
+        if (takeVersionOf(response))
+            response = await request<FtcInitiateResponse>(ERDM_Command.SET_COMMAND, FtcParameters.Initiate,
+                initiatePacket(SessionId, fileId, version.Major, version.Minor, testMode, download, fileSize, fileData, fileCrc), ct).ConfigureAwait(false);
         return response;
     }
 
@@ -963,7 +1027,7 @@ public sealed class FileTransferModule : AbstractParameterIDModule
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            var response = await requestOnce<FtcTransferDownloadResponse>(ERDM_Parameter.FTC_TRANSFER_DOWNLOAD,
+            var response = await requestOnce<FtcTransferDownloadResponse>(FtcParameters.TransferDownload,
                 new FtcTransferDownloadRequest(SessionId, (byte)command, 0)).ConfigureAwait(false);
             bool valid = response is not null && (!checkPacketCrc || response.PacketCrc == packetCrcOf(response));
             if (!valid)
@@ -1025,7 +1089,7 @@ public sealed class FileTransferModule : AbstractParameterIDModule
         FtcTransferDownloadResponse crcResponse = null;
         for (int polls = 0; polls < 100; polls++)
         {
-            crcResponse = await request<FtcTransferDownloadResponse>(ERDM_Command.GET_COMMAND, ERDM_Parameter.FTC_TRANSFER_DOWNLOAD,
+            crcResponse = await request<FtcTransferDownloadResponse>(ERDM_Command.GET_COMMAND, FtcParameters.TransferDownload,
                 new FtcTransferDownloadRequest(SessionId, (byte)ERDM_FtcDownloadCommand.GET_FILE_CRC, 0), ct).ConfigureAwait(false);
             if (crcResponse?.ResponseStatus != ERDM_FtcResponseStatus.STATUS_IN_PROGRESS)
                 break;
@@ -1061,7 +1125,7 @@ public sealed class FileTransferModule : AbstractParameterIDModule
             return false;
         try
         {
-            var response = await request<FtcStatusResponse>(ERDM_Command.SET_COMMAND, ERDM_Parameter.FTC_CANCEL, sessionId, CancellationToken.None).ConfigureAwait(false);
+            var response = await request<FtcStatusResponse>(ERDM_Command.SET_COMMAND, FtcParameters.Cancel, sessionId, CancellationToken.None).ConfigureAwait(false);
             // nothing to cancel is no error
             return response?.ResponseStatus is ERDM_FtcResponseStatus.STATUS_OK or ERDM_FtcResponseStatus.MODAL_ERROR or ERDM_FtcResponseStatus.SESSIONID_MISMATCH;
         }

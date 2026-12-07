@@ -387,6 +387,10 @@ public static partial class MetadataFactory
         var possibleDefines = defines[version].FindAll(d => d.PID == (ushort)parameter.PID && d.ManufacturerID == parameter.ManufacturerID);
         if (possibleDefines.Count != 0)
             return selectDefine(possibleDefines, parameter);
+        // a manufacturer parameter with the Parameter Data of a standard parameter (RegisterPayloadOfStandardParameter)
+        var standard = PayloadParameterOf(parameter.ManufacturerID, parameter.PID);
+        if (standard != parameter.PID)
+            return getDefine(new ParameterBag(standard));
         // no define: GetDefine throws a DefineNotFoundException for the ESTA range (e.g. a draft or reserved PID a device reports),
         // a manufacturer specific PID without define is null
         return null;
