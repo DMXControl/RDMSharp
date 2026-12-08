@@ -330,11 +330,12 @@ public class RDMMessage : IEquatable<RDMMessage>
         {
             switch (this.ResponseType)
             {
+                // a message read from bytes has its reason or timer only in the data
                 case ERDM_ResponseType.NACK_REASON:
-                    return Tools.ValueToData(_nackReason);
+                    return NackReason is { } nackReason ? Tools.ValueToData(nackReason) : _parameterData;
                 case ERDM_ResponseType.ACK_TIMER:
                 case ERDM_ResponseType.ACK_TIMER_HI_RES:
-                    return Tools.ValueToData(_acknowledgeTimer);
+                    return AcknowledgeTimer is { } acknowledgeTimer ? Tools.ValueToData(acknowledgeTimer) : _parameterData;
                 default:
                     break;
             }

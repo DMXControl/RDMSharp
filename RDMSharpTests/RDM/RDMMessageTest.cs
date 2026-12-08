@@ -232,4 +232,34 @@ public class RDMMessageTest
         Assert.That(m2.Command, Is.EqualTo(m.Command));
         Assert.That(erg, Is.EqualTo(expected));
     }
+
+    [Test]
+    public void ANackReadFromBytesKeepsItsReason()
+    {
+        var nack = new RDMMessage(ERDM_NackReason.UNKNOWN_PID)
+        {
+            SourceUID = new UID(0x4C55, 0x831517A5),
+            DestUID = new UID(0x1234, 0x5678),
+            TransactionCounter = 7,
+            Command = ERDM_Command.SET_COMMAND_RESPONSE,
+            Parameter = ERDM_Parameter.IDENTIFY_DEVICE,
+        };
+        nack.PortID_or_Responsetype = (byte)ERDM_ResponseType.NACK_REASON;
+        var read = new RDMMessage(nack.BuildMessage());
+
+        // a copy built from the read message, e.g. to give the answer another transaction number
+        var copy = new RDMMessage
+        {
+            SourceUID = read.SourceUID,
+            DestUID = read.DestUID,
+            TransactionCounter = 8,
+            Command = read.Command,
+            Parameter = read.Parameter,
+            ParameterData = read.ParameterData,
+        };
+        copy.PortID_or_Responsetype = read.PortID_or_Responsetype;
+
+        Assert.That(read.ParameterData, Is.EqualTo(new byte[] { 0x00, 0x00 }));
+        Assert.That(new RDMMessage(copy.BuildMessage()).NackReason, Is.EqualTo(ERDM_NackReason.UNKNOWN_PID));
+    }
 }
