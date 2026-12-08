@@ -520,29 +520,13 @@ public class RDMMessage : IEquatable<RDMMessage>
                     manufacturer = DestUID.ManufacturerID;
 
                 var parameterBag = new ParameterBag(this.Parameter, manufacturer);
-                var define = MetadataFactory.GetDefine(parameterBag);
-                var cd = Tools.ConvertCommandDublicateToCommand(Command);
-                Metadata.JSON.Command? cmd = null;
-                if ((this.ParameterData?.Length ?? 0) == 0)
-                    return null;
-
-                if (define is null)
-                    return null;
-
                 try
                 {
-                    define.GetCommand(cd, out cmd);
-                    if (cmd is null || !cmd.HasValue)
-                        return null;
-                    if (cmd.Value.GetIsEmpty())
-                        return null;
                     // Parameter Data that does not fit the define is not interpreted
-                    if (MetadataFactory.ValidatePayload(define, cd, this.ParameterData, out string reason) != EPayloadValidation.Valid)
-                    {
+                    valueCache = MetadataFactory.ParsePayload(parameterBag, Command, this.ParameterData, out string reason);
+                    if (reason is not null)
                         Logger?.LogWarning($"{this.Parameter} ({this.Command}) of {SourceUID} is not parsed: {reason}");
-                        return valueCache = null;
-                    }
-                    return valueCache = MetadataFactory.ParseDataToPayload(define, cd, this.ParameterData).ParsedObject;
+                    return valueCache;
                 }
                 catch (Exception ex)
                 {

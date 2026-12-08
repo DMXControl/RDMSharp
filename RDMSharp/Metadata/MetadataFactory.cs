@@ -466,6 +466,28 @@ public static partial class MetadataFactory
 
         throw new ArithmeticException();
     }
+    /// <summary>
+    /// The payload object of the parameter data of <paramref name="parameter"/>, e.g. data put together from several ACK_OVERFLOW responses,
+    /// which do not fit into one <see cref="RDMMessage"/>. <c>null</c> when the parameter has no define, its <paramref name="command"/> has
+    /// no data, or the data do not fit the define (<paramref name="reason"/> tells why).
+    /// </summary>
+    public static object ParsePayload(ParameterBag parameter, ERDM_Command command, byte[] data, out string reason)
+    {
+        reason = null;
+        if (data is null || data.Length == 0)
+            return null;
+        var define = GetDefine(parameter);
+        if (define is null)
+            return null;
+        var commandType = Tools.ConvertCommandDublicateToCommand(command);
+        define.GetCommand(commandType, out Command? cmd);
+        if (cmd is null || !cmd.HasValue || cmd.Value.GetIsEmpty())
+            return null;
+        if (ValidatePayload(define, commandType, data, out reason) != EPayloadValidation.Valid)
+            return null;
+        return ParseDataToPayload(define, commandType, data).ParsedObject;
+    }
+
     private const int MAX_PDL = 231;
     /// <summary>
     /// Adds the data of one field to the packets (one packet = max. 231 bytes of Parameter Data).
