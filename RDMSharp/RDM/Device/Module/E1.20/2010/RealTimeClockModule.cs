@@ -34,6 +34,12 @@ public sealed class RealTimeClockModule : AbstractParameterIDModule
                 _ = SetClock(value.Value);
         }
     }
+    /// <summary>
+    /// Sets the clock of every remote device that has one to the time of this computer: once it is read and then every
+    /// <see cref="GlobalTimers.RealTimeClockUpdateTimerInterval"/>. Switched off, the clocks of the devices are only read.
+    /// </summary>
+    public static bool SyncRemoteClocks { get; set; } = true;
+
     public RealTimeClockModule() : base(
         _moduleName,
         _moduleParameter)
@@ -48,7 +54,8 @@ public sealed class RealTimeClockModule : AbstractParameterIDModule
         Task.Run(async () =>
         {
             await Task.Delay(500);
-            var result = await SetClock(DateTime.Now);
+            if (SyncRemoteClocks)
+                await SetClock(DateTime.Now);
         });
     }
     protected override void OnDispose()
@@ -59,7 +66,8 @@ public sealed class RealTimeClockModule : AbstractParameterIDModule
 
     private void Instance_RealTimeClockUpdateTimerElapsed(object sender, EventArgs e)
     {
-        RunSafe(() => SetClock(DateTime.Now));
+        if (SyncRemoteClocks)
+            RunSafe(() => SetClock(DateTime.Now));
     }
 
     protected override void OnParentGeneratedDeviceChanged(AbstractGeneratedRDMDevice device)
