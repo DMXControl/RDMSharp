@@ -84,13 +84,11 @@ public class PayloadToParsedObjectTests
     }
 
     /// <summary>
-    /// Payload classes written before the matching define existed, their DataTreeObjectParameter names
-    /// (and for TCPCommsEntry the structure: one IP instead of IPv4 + IPv6, no list) don't fit the define yet.
+    /// Payload classes written before the matching define existed, whose DataTreeObjectParameter names don't fit the define yet.
     /// Any other mismatch lets the Reverse test fail.
     /// </summary>
     private static readonly HashSet<(ERDM_Parameter, RDMSharp.Metadata.JSON.Command.ECommandDublicate)> knownPayloadClassMismatches = new()
     {
-        (ERDM_Parameter.TCP_COMMS_STATUS, RDMSharp.Metadata.JSON.Command.ECommandDublicate.GetResponse), // TCPCommsEntry
     };
 
     private static bool isGenericFallbackObject(object obj)

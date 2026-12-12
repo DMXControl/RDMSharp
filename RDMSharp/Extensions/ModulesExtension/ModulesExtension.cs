@@ -203,6 +203,14 @@ public sealed class ModulesExtension : AbstractModulesExtension
             _modules.Add(typeof(MetadataJsonModule));
         #endregion
 
+        #region E1.33 2019
+        if (parameters.Contains(ERDM_Parameter.COMPONENT_SCOPE))
+            _modules.Add(typeof(ComponentScopeModule));
+
+        if (parameters.Contains(ERDM_Parameter.TCP_COMMS_STATUS))
+            _modules.Add(typeof(TCPCommsStatusModule));
+        #endregion
+
         #region E1.31-7 2019
         if (parameters.Contains(ERDM_Parameter.ENDPOINT_LIST))
             _modules.Add(typeof(EndpointsModule));
