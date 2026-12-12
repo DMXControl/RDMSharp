@@ -1457,6 +1457,38 @@ public partial class PayloadToParsedObjectTestSubject
         #endregion
 
         #region SELFTEST_ENHANCED
+        yield return new PayloadToParseBagData(
+            ERDM_Command.GET_COMMAND_RESPONSE,
+            ERDM_Parameter.SELFTEST_ENHANCED,
+            new byte[] { 0x80, 0x10, 0x01, 0x02, 0x00, 0x21, 0x00, 0x00, 0x02, 0x00, 0x00, 0x06, 0x12, 0x34 },
+            new Action<DataTreeBranch>((dataTreeBranch) =>
+            {
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(dataTreeBranch.IsUnset, Is.False);
+                    Assert.That(dataTreeBranch.IsEmpty, Is.False);
+                    Assert.That(dataTreeBranch.ParsedObject, Is.Not.Null);
+                }
+                Assert.That(dataTreeBranch.ParsedObject, Is.TypeOf(typeof(GetSelfTestEnhancedResponse)));
+
+                var obj = (GetSelfTestEnhancedResponse)dataTreeBranch.ParsedObject;
+                Assert.That(obj.SelfTests, Has.Length.EqualTo(2));
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(obj.ResultCodesParameter, Is.EqualTo(0x8010));
+                    Assert.That(obj.SelfTests[0].SelfTestNumber, Is.EqualTo(1));
+                    Assert.That(obj.SelfTests[0].Status, Is.EqualTo(2));
+                    Assert.That(obj.SelfTests[0].AutoTerminates, Is.True);
+                    Assert.That(obj.SelfTests[0].StatusMessages, Is.True);
+                    Assert.That(obj.SelfTests[0].DmxRestricted, Is.False);
+                    Assert.That(obj.SelfTests[0].ResultCode, Is.EqualTo(0));
+                    Assert.That(obj.SelfTests[1].SelfTestNumber, Is.EqualTo(2));
+                    Assert.That(obj.SelfTests[1].DmxRestricted, Is.True);
+                    Assert.That(obj.SelfTests[1].RdmRestricted, Is.True);
+                    Assert.That(obj.SelfTests[1].AutoTerminates, Is.False);
+                    Assert.That(obj.SelfTests[1].ResultCode, Is.EqualTo(0x1234));
+                }
+            }));
         #endregion
 
         #region CAPTURE_PRESET

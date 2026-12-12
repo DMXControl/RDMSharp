@@ -143,7 +143,9 @@ public sealed class ModulesExtension : AbstractModulesExtension
         if (parameters.Contains(ERDM_Parameter.IDENTIFY_MODE))
             _modules.Add(typeof(IdentifyModeModule));
 
-        if (parameters.Contains(ERDM_Parameter.PERFORM_SELFTEST))
+        if (parameters.Contains(ERDM_Parameter.PERFORM_SELFTEST) ||
+            parameters.Contains(ERDM_Parameter.SELF_TEST_DESCRIPTION) ||
+            parameters.Contains(ERDM_Parameter.SELFTEST_ENHANCED))
             _modules.Add(typeof(SelfTestsModule));
 
         if (parameters.Contains(ERDM_Parameter.POWER_STATE))
