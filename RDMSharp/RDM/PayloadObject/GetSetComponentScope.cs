@@ -2,53 +2,57 @@
 using RDMSharp.Metadata.JSON;
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
 
 namespace RDMSharp.PayloadObject;
 
+/// <summary>
+/// COMPONENT_SCOPE (E1.33 section 7.6.2): the Scope of a slot and the static Broker address. 88 octets: slot, a fixed 63 octet
+/// Scope string, the static config type, the IPv4 and the IPv6 address (each one all zero unless it is the configured one) and the port.
+/// </summary>
 [DataTreeObject(ERDM_Parameter.COMPONENT_SCOPE, Command.ECommandDublicate.GetResponse)]
 [DataTreeObject(ERDM_Parameter.COMPONENT_SCOPE, Command.ECommandDublicate.SetRequest)]
 public class GetSetComponentScope : AbstractRDMPayloadObject
 {
+    private static readonly IPv4Address noIPv4 = new IPv4Address(new byte[4]);
+
     [DataTreeObjectConstructor]
     public GetSetComponentScope(
-        [DataTreeObjectParameter("scope_slot")] ushort scopeSlot = default,
-        [DataTreeObjectParameter("scope_string")] string scopeString = default,
-        [DataTreeObjectParameter("static_config_type")] ERDM_StaticConfig staticConfigType = default,
-        [DataTreeObjectParameter("static_broker_ipv4")] IPAddress staticBrokerIPv4 = default,
-        [DataTreeObjectParameter("static_broker_ipv6")] IPAddress staticBrokerIPv6 = default,
-        [DataTreeObjectParameter("static_broker_port")] ushort staticBrokerPort = default)
+        [DataTreeObjectParameter("scope_slot")] ushort scopeSlot,
+        [DataTreeObjectParameter("scope")] string scopeString,
+        [DataTreeObjectParameter("static_config_type")] byte staticConfigType,
+        [DataTreeObjectParameter("static_broker_ipv4_address")] IPv4Address staticBrokerIPv4,
+        [DataTreeObjectParameter("static_broker_ipv6_address")] IPv6Address staticBrokerIPv6,
+        [DataTreeObjectParameter("static_broker_port")] ushort staticBrokerPort)
     {
-
-        if (string.IsNullOrWhiteSpace(scopeString))
-            return;
-
+        scopeString ??= string.Empty;
         if (scopeString.Length > 62)
             scopeString = scopeString.Substring(0, 62);
 
-
         this.ScopeSlot = scopeSlot;
         this.ScopeString = scopeString;
-        this.StaticConfigType = staticConfigType;
-        switch (staticConfigType)
-        {
-            case ERDM_StaticConfig.IPv4:
-                if (staticBrokerIPv4 != null)
-                    if (staticBrokerIPv4.AddressFamily != AddressFamily.InterNetwork)
-                        throw new ArgumentException($"{nameof(staticBrokerIPv4)} should be IPv4 ;)");
-                this.StaticBrokerIPv4 = staticBrokerIPv4;
-                break;
-            case ERDM_StaticConfig.IPv6:
-                if (staticBrokerIPv6 != null)
-                    if (staticBrokerIPv6.AddressFamily != AddressFamily.InterNetworkV6)
-                        throw new ArgumentException($"{nameof(staticBrokerIPv6)} should be IPv6 ;)");
-                this.StaticBrokerIPv6 = staticBrokerIPv6;
-                break;
-        }
+        this.StaticConfigType = (ERDM_StaticConfig)staticConfigType;
+        this.StaticBrokerIPv4 = staticBrokerIPv4;
+        this.StaticBrokerIPv6 = staticBrokerIPv6;
         this.StaticBrokerPort = staticBrokerPort;
+    }
+
+    public GetSetComponentScope(
+        ushort scopeSlot = default,
+        string scopeString = default,
+        ERDM_StaticConfig staticConfigType = default,
+        IPAddress staticBrokerIPv4 = default,
+        IPAddress staticBrokerIPv6 = default,
+        ushort staticBrokerPort = default) : this(
+            scopeSlot,
+            scopeString,
+            (byte)staticConfigType,
+            staticConfigType == ERDM_StaticConfig.IPv4 && staticBrokerIPv4 != null ? checkFamily(staticBrokerIPv4, AddressFamily.InterNetwork, nameof(staticBrokerIPv4)) : noIPv4,
+            staticConfigType == ERDM_StaticConfig.IPv6 && staticBrokerIPv6 != null ? checkFamily(staticBrokerIPv6, AddressFamily.InterNetworkV6, nameof(staticBrokerIPv6)) : IPv6Address.Empty,
+            staticBrokerPort)
+    {
     }
 
     public GetSetComponentScope(
@@ -64,6 +68,14 @@ public class GetSetComponentScope : AbstractRDMPayloadObject
             staticBrokerPort: staticBrokerPort)
     {
     }
+
+    private static IPAddress checkFamily(IPAddress address, AddressFamily family, string name)
+    {
+        if (address.AddressFamily != family)
+            throw new ArgumentException(family == AddressFamily.InterNetwork ? $"{name} should be IPv4 ;)" : $"{name} should be IPv6 ;)");
+        return address;
+    }
+
     private static ERDM_StaticConfig getStaticConfig(IPAddress ipaddress)
     {
         switch (ipaddress?.AddressFamily)
@@ -78,18 +90,28 @@ public class GetSetComponentScope : AbstractRDMPayloadObject
 
     [DataTreeObjectProperty("scope_slot", 0)]
     public ushort ScopeSlot { get; private set; }
-    [DataTreeObjectProperty("scope_string", 1)]
+    [DataTreeObjectProperty("scope", 1)]
     public string ScopeString { get; private set; }
-    [DataTreeObjectProperty("static_config_type", 3)]
+    [DataTreeObjectProperty("static_config_type", 2)]
     public ERDM_StaticConfig StaticConfigType { get; private set; }
-    [DataTreeObjectProperty("static_broker_ipv4", 4)]
+    /// <summary>0.0.0.0 unless <see cref="StaticConfigType"/> is IPv4.</summary>
+    [DataTreeObjectProperty("static_broker_ipv4_address", 3)]
     public IPv4Address StaticBrokerIPv4 { get; private set; }
-    [DataTreeObjectProperty("static_broker_ipv6", 5)]
-    public IPAddress StaticBrokerIPv6 { get; private set; }
-    [DataTreeObjectProperty("static_broker_port", 6)]
+    /// <summary>:: unless <see cref="StaticConfigType"/> is IPv6.</summary>
+    [DataTreeObjectProperty("static_broker_ipv6_address", 4)]
+    public IPv6Address StaticBrokerIPv6 { get; private set; }
+    [DataTreeObjectProperty("static_broker_port", 5)]
     public ushort StaticBrokerPort { get; private set; }
 
-    public const int PDL = 0x54;
+    /// <summary>The configured static Broker address; <c>null</c> without a static configuration.</summary>
+    public IPAddress StaticBroker => StaticConfigType switch
+    {
+        ERDM_StaticConfig.IPv4 => StaticBrokerIPv4,
+        ERDM_StaticConfig.IPv6 => StaticBrokerIPv6,
+        _ => null,
+    };
+
+    public const int PDL = 0x58;
 
     public override string ToString()
     {
@@ -99,7 +121,7 @@ public class GetSetComponentScope : AbstractRDMPayloadObject
         b.AppendLine($"ScopeString:      {ScopeString}");
         b.AppendLine($"StaticConfigType: {StaticConfigType}");
         b.AppendLine($"StaticBrokerIPv4: {StaticBrokerIPv4}");
-        b.AppendLine($"StaticBrokerIPv6: {StaticBrokerIPv6}");
+        b.AppendLine($"StaticBrokerIPv6: {(IPAddress)StaticBrokerIPv6}");
         b.AppendLine($"StaticBrokerPort: {StaticBrokerPort}");
 
         return b.ToString();
@@ -116,34 +138,11 @@ public class GetSetComponentScope : AbstractRDMPayloadObject
         RDMMessageInvalidPDLException.ThrowIfInvalidPDL(data, PDL);
         var scopeSlot = Tools.DataToUShort(ref data);
         var scopeString = Tools.DataToString(ref data, 63).Replace("\u0000", "");
-        var staticConfigType = Tools.DataToEnum<ERDM_StaticConfig>(ref data);
-        IPv4Address? staticBrokerIPv4 = null;
-        IPAddress staticBrokerIPv6 = null;
-        switch (staticConfigType)
-        {
-            case ERDM_StaticConfig.IPv4:
-                staticBrokerIPv4 = Tools.DataToIPAddressIPv4(ref data);
-                data = data.Skip(12).ToArray();
-                break;
-            case ERDM_StaticConfig.IPv6:
-                staticBrokerIPv6 = Tools.DataToIPAddressIPv6(ref data);
-                break;
-            case ERDM_StaticConfig.NO:
-            default:
-                data = data.Skip(16).ToArray();
-                break;
-        }
-
+        var staticConfigType = Tools.DataToByte(ref data);
+        var staticBrokerIPv4 = Tools.DataToIPAddressIPv4(ref data);
+        IPv6Address staticBrokerIPv6 = Tools.DataToIPAddressIPv6(ref data);
         ushort staticBrokerPort = Tools.DataToUShort(ref data);
-        var i = new GetSetComponentScope(
-            scopeSlot: scopeSlot,
-            scopeString: scopeString,
-            staticConfigType: staticConfigType,
-            staticBrokerIPv4: staticBrokerIPv4,
-            staticBrokerIPv6: staticBrokerIPv6,
-            staticBrokerPort: staticBrokerPort);
-
-        return i;
+        return new GetSetComponentScope(scopeSlot, scopeString, staticConfigType, staticBrokerIPv4, staticBrokerIPv6, staticBrokerPort);
     }
     public override byte[] ToPayloadData()
     {
@@ -152,29 +151,13 @@ public class GetSetComponentScope : AbstractRDMPayloadObject
         while (scopeStringBytes.Count < 63)
             scopeStringBytes.Add(0);
 
-        var slotBytes = Tools.ValueToData(this.ScopeSlot);
-        var configTypeBytes = Tools.ValueToData(this.StaticConfigType);
-        var brokerPortBytes = Tools.ValueToData(this.StaticBrokerPort);
-
         List<byte> data = new List<byte>();
-        data.AddRange(slotBytes);
+        data.AddRange(Tools.ValueToData(this.ScopeSlot));
         data.AddRange(scopeStringBytes);
-        data.AddRange(configTypeBytes);
-        switch (this.StaticConfigType)
-        {
-            case ERDM_StaticConfig.IPv4:
-                data.AddRange(Tools.ValueToData(this.StaticBrokerIPv4));
-                data.AddRange(new byte[12]);//Fill the rest with zeros
-                break;
-            case ERDM_StaticConfig.IPv6:
-                data.AddRange(Tools.ValueToData(this.StaticBrokerIPv6));
-                break;
-            case ERDM_StaticConfig.NO:
-            default:
-                data.AddRange(new byte[16]);//Fill the rest with zeros
-                break;
-        }
-        data.AddRange(brokerPortBytes);
+        data.AddRange(Tools.ValueToData(this.StaticConfigType));
+        data.AddRange((byte[])this.StaticBrokerIPv4);
+        data.AddRange((byte[])this.StaticBrokerIPv6);
+        data.AddRange(Tools.ValueToData(this.StaticBrokerPort));
         return data.ToArray();
     }
 }

@@ -90,8 +90,6 @@ public class PayloadToParsedObjectTests
     /// </summary>
     private static readonly HashSet<(ERDM_Parameter, RDMSharp.Metadata.JSON.Command.ECommandDublicate)> knownPayloadClassMismatches = new()
     {
-        (ERDM_Parameter.COMPONENT_SCOPE, RDMSharp.Metadata.JSON.Command.ECommandDublicate.GetResponse), // GetSetComponentScope
-        (ERDM_Parameter.COMPONENT_SCOPE, RDMSharp.Metadata.JSON.Command.ECommandDublicate.SetRequest),  // GetSetComponentScope
         (ERDM_Parameter.TCP_COMMS_STATUS, RDMSharp.Metadata.JSON.Command.ECommandDublicate.GetResponse), // TCPCommsEntry
     };
 

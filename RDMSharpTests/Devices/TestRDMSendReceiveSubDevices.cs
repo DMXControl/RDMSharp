@@ -74,6 +74,34 @@ public class TestRDMSendReceiveSubDevices
         }
 
     }
+    /// <summary>The queued messages are fetched at the root only: a device answers a sub device's QUEUED_MESSAGE for the root.</summary>
+    [Test, CancelAfter(100000)]
+    public async Task QueuedMessagesAreFetchedAtTheRootOnly()
+    {
+        var queued = new System.Collections.Concurrent.ConcurrentBag<SubDevice>();
+        void requested(object? sender, global::RDMSharp.RDMSharp.RequestReceivedEventArgs e)
+        {
+            if (e.Request.Parameter == ERDM_Parameter.QUEUED_MESSAGE && e.Request.DestUID == generated.UID)
+                queued.Add(e.Request.SubDevice);
+        }
+        RDMSharp.RDMSharp.Instance.RequestReceivedEvent += requested;
+        try
+        {
+            while (!remote.IsInitialized)
+                await Task.Delay(10);
+            while (remote.SubDevices.Count < SUBDEVICE_COUNT + 1 || !remote.SubDevices.Cast<IRDMRemoteDevice>().All(sd => sd.AllDataPulled))
+                await Task.Delay(100);
+            await Task.Delay(Math.Max(500, GlobalTimers.Instance.QueuedUpdateTime * 3));
+        }
+        finally
+        {
+            RDMSharp.RDMSharp.Instance.RequestReceivedEvent -= requested;
+        }
+
+        Assert.That(queued, Is.Not.Empty, "the root polls its queued messages");
+        Assert.That(queued, Is.All.EqualTo(SubDevice.Root));
+    }
+
     private async Task PerformTests(AbstractRemoteRDMDevice remote, AbstractGeneratedRDMDevice generated)
     {
         var parameterValuesRemote = remote.GetAllParameterValues();

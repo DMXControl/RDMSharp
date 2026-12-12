@@ -1005,6 +1005,11 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
 
     private async Task requestQueuedMessages()
     {
+        // the queued messages of a device are fetched at its root, also those of its sub devices: a device answers a request to a
+        // sub device for the root (sub device 0), the answer belongs to no request of the sub device, which is asked again and
+        // again and seems lost
+        if (!Subdevice.IsRoot)
+            return;
         var supportedParameters = this.deviceModel?.GetSupportedNonBlueprintParameters();
         if (supportedParameters?.FirstOrDefault(spm => spm.Parameter == ERDM_Parameter.QUEUED_MESSAGE)?.IsSupported ?? false)
         {
