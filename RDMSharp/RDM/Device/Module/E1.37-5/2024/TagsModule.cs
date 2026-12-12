@@ -24,7 +24,7 @@ public sealed class TagsModule : AbstractParameterIDModule
         get
         {
             IReadOnlyCollection<string> tagList = null;
-            if (this.ParentDevice.GetAllParameterValues().TryGetValue(ERDM_Parameter.LIST_TAGS, out object tags))
+            if (this.ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.LIST_TAGS, out object tags) == true)
                 if (tags is IReadOnlyCollection<string> _tagList)
                     tagList = _tagList;
 

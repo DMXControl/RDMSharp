@@ -16,7 +16,7 @@ public sealed class RealTimeClockModule : AbstractParameterIDModule
     {
         get
         {
-            if (ParentDevice.GetAllParameterValues().TryGetValue(ERDM_Parameter.REAL_TIME_CLOCK, out object res))
+            if (ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.REAL_TIME_CLOCK, out object res) == true)
             {
                 if (res is DateTime dateTime)
                     return dateTime;
