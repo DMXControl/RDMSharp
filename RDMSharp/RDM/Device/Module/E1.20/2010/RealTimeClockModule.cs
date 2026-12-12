@@ -92,6 +92,13 @@ public sealed class RealTimeClockModule : AbstractParameterIDModule
 
     public async Task<bool> SetClock(DateTime dateTime)
     {
+        if (ParentGeneratedDevice is not null)
+        {
+            ParentGeneratedDevice.setParameterValue(ERDM_Parameter.REAL_TIME_CLOCK, new RDMRealTimeClock(dateTime));
+            return true;
+        }
+        if (ParentRemoteDevice is null)
+            return false;
         return await ParentRemoteDevice.SetParameter(ERDM_Parameter.REAL_TIME_CLOCK, new RDMRealTimeClock(dateTime));
     }
 }
