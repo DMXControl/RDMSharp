@@ -4,20 +4,28 @@ using System.Collections.Generic;
 
 namespace RDMSharp.PayloadObject;
 
-[DataTreeObject(ERDM_Parameter.BROKER_STATUS, Command.ECommandDublicate.GetRequest)]
+[DataTreeObject(ERDM_Parameter.BROKER_STATUS, Command.ECommandDublicate.GetResponse)]
 public class GetBrokerStatusResponse : AbstractRDMPayloadObject
 {
-    [DataTreeObjectConstructor]
     public GetBrokerStatusResponse(
-        [DataTreeObjectParameter("setAllowed")] bool setAllowed = default,
-        [DataTreeObjectParameter("brokerStatus")] ERDM_BrokerStatus brokerStatus = default)
+        bool setAllowed = default,
+        ERDM_BrokerStatus brokerStatus = default)
     {
         this.SetAllowed = setAllowed;
         this.BrokerStatus = brokerStatus;
     }
-    [DataTreeObjectProperty("setAllowed", 0)]
+
+    /// <summary>The parser gives the state as its number.</summary>
+    [DataTreeObjectConstructor]
+    public GetBrokerStatusResponse(
+        [DataTreeObjectParameter("set_allowed")] bool setAllowed,
+        [DataTreeObjectParameter("broker_state")] byte brokerStatus)
+        : this(setAllowed, (ERDM_BrokerStatus)brokerStatus)
+    {
+    }
+    [DataTreeObjectProperty("set_allowed", 0)]
     public bool SetAllowed { get; private set; }
-    [DataTreeObjectProperty("brokerStatus", 1)]
+    [DataTreeObjectProperty("broker_state", 1)]
     public ERDM_BrokerStatus BrokerStatus { get; private set; }
     public const int PDL = 0x02;
 

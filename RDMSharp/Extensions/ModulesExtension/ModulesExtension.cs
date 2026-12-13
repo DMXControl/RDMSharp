@@ -176,6 +176,15 @@ public sealed class ModulesExtension : AbstractModulesExtension
         if (parameters.Contains(ERDM_Parameter.LIST_TAGS))
             _modules.Add(typeof(TagsModule));
 
+        if (parameters.Contains(ERDM_Parameter.COMMS_STATUS))
+            _modules.Add(typeof(CommsStatusModule));
+
+        if (parameters.Contains(ERDM_Parameter.DMX_BLOCK_ADDRESS))
+            _modules.Add(typeof(DMXBlockAddressModule));
+
+        if (parameters.Contains(ERDM_Parameter.POWER_ON_SELF_TEST))
+            _modules.Add(typeof(PowerOnSelfTestModule));
+
         #region E1.37-5 2024
         if (parameters.Contains(ERDM_Parameter.MANUFACTURER_URL))
             _modules.Add(typeof(ManufacturerUrlModule));
@@ -211,6 +220,9 @@ public sealed class ModulesExtension : AbstractModulesExtension
 
         if (parameters.Contains(ERDM_Parameter.TCP_COMMS_STATUS))
             _modules.Add(typeof(TCPCommsStatusModule));
+
+        if (parameters.Contains(ERDM_Parameter.BROKER_STATUS))
+            _modules.Add(typeof(BrokerStatusModule));
         #endregion
 
         #region E1.31-7 2019

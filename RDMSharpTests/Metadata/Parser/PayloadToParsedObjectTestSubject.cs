@@ -120,6 +120,27 @@ public partial class PayloadToParsedObjectTestSubject
         #endregion
 
         #region COMMS_STATUS
+        yield return new PayloadToParseBagData(
+            ERDM_Command.GET_COMMAND_RESPONSE,
+            ERDM_Parameter.COMMS_STATUS,
+            new byte[] { 0x00, 0x03, 0x01, 0x02, 0xFF, 0xFF },
+            new Action<DataTreeBranch>((dataTreeBranch) =>
+            {
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(dataTreeBranch.IsUnset, Is.False);
+                    Assert.That(dataTreeBranch.IsEmpty, Is.False);
+                    Assert.That(dataTreeBranch.ParsedObject, Is.Not.Null);
+                }
+                Assert.That(dataTreeBranch.ParsedObject, Is.TypeOf(typeof(RDMCommunicationStatus)));
+                var obj = (RDMCommunicationStatus)dataTreeBranch.ParsedObject!;
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(obj.ShortMessage, Is.EqualTo(3));
+                    Assert.That(obj.LengthMismatch, Is.EqualTo(0x0102));
+                    Assert.That(obj.ChecksumFail, Is.EqualTo(0xFFFF));
+                }
+            }));
         #endregion
 
         #region QUEUED_MESSAGE
@@ -1498,6 +1519,65 @@ public partial class PayloadToParsedObjectTestSubject
         #endregion
 
         #region DMX_BLOCK_ADDRESS
+        yield return new PayloadToParseBagData(
+            ERDM_Command.GET_COMMAND_RESPONSE,
+            ERDM_Parameter.DMX_BLOCK_ADDRESS,
+            new byte[] { 0x00, 0x18, 0x00, 0x65 },
+            new Action<DataTreeBranch>((dataTreeBranch) =>
+            {
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(dataTreeBranch.IsUnset, Is.False);
+                    Assert.That(dataTreeBranch.IsEmpty, Is.False);
+                    Assert.That(dataTreeBranch.ParsedObject, Is.Not.Null);
+                }
+                Assert.That(dataTreeBranch.ParsedObject, Is.TypeOf(typeof(RDMDMXBlockAddress)));
+                var obj = (RDMDMXBlockAddress)dataTreeBranch.ParsedObject!;
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(obj.TotalSubDeviceFootprint, Is.EqualTo(24));
+                    Assert.That(obj.BaseDMX512Address, Is.EqualTo(101));
+                }
+            }));
+        yield return new PayloadToParseBagData(
+            ERDM_Command.GET_COMMAND_RESPONSE,
+            ERDM_Parameter.DMX_BLOCK_ADDRESS,
+            new byte[] { 0x00, 0x00, 0xFF, 0xFF },
+            new Action<DataTreeBranch>((dataTreeBranch) =>
+            {
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(dataTreeBranch.IsUnset, Is.False);
+                    Assert.That(dataTreeBranch.IsEmpty, Is.False);
+                    Assert.That(dataTreeBranch.ParsedObject, Is.Not.Null);
+                }
+                Assert.That(dataTreeBranch.ParsedObject, Is.TypeOf(typeof(RDMDMXBlockAddress)));
+                var obj = (RDMDMXBlockAddress)dataTreeBranch.ParsedObject!;
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(obj.TotalSubDeviceFootprint, Is.EqualTo(0));
+                    Assert.That(obj.BaseDMX512Address, Is.EqualTo(0xFFFF), "no footprint");
+                }
+            }));
+        yield return new PayloadToParseBagData(
+            ERDM_Command.SET_COMMAND,
+            ERDM_Parameter.DMX_BLOCK_ADDRESS,
+            new byte[] { 0x01, 0x00 },
+            new Action<DataTreeBranch>((dataTreeBranch) =>
+            {
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(dataTreeBranch.IsUnset, Is.False);
+                    Assert.That(dataTreeBranch.IsEmpty, Is.False);
+                    Assert.That(dataTreeBranch.ParsedObject, Is.Not.Null);
+                }
+                Assert.That(dataTreeBranch.ParsedObject, Is.TypeOf(typeof(ushort)));
+                var obj = (ushort)dataTreeBranch.ParsedObject!;
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(obj, Is.EqualTo(256));
+                }
+            }));
         #endregion
 
         #region DMX_FAIL_MODE
@@ -2433,6 +2513,45 @@ public partial class PayloadToParsedObjectTestSubject
         #endregion
 
         #region BROKER_STATUS
+        yield return new PayloadToParseBagData(
+            ERDM_Command.GET_COMMAND_RESPONSE,
+            ERDM_Parameter.BROKER_STATUS,
+            new byte[] { 0x01, 0x02 },
+            new Action<DataTreeBranch>((dataTreeBranch) =>
+            {
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(dataTreeBranch.IsUnset, Is.False);
+                    Assert.That(dataTreeBranch.IsEmpty, Is.False);
+                    Assert.That(dataTreeBranch.ParsedObject, Is.Not.Null);
+                }
+                Assert.That(dataTreeBranch.ParsedObject, Is.TypeOf(typeof(GetBrokerStatusResponse)));
+                var obj = (GetBrokerStatusResponse)dataTreeBranch.ParsedObject!;
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(obj.SetAllowed, Is.True);
+                    Assert.That(obj.BrokerStatus, Is.EqualTo(ERDM_BrokerStatus.STANDBY));
+                }
+            }));
+        yield return new PayloadToParseBagData(
+            ERDM_Command.SET_COMMAND,
+            ERDM_Parameter.BROKER_STATUS,
+            new byte[] { 0x00 },
+            new Action<DataTreeBranch>((dataTreeBranch) =>
+            {
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(dataTreeBranch.IsUnset, Is.False);
+                    Assert.That(dataTreeBranch.IsEmpty, Is.False);
+                    Assert.That(dataTreeBranch.ParsedObject, Is.Not.Null);
+                }
+                Assert.That(dataTreeBranch.ParsedObject, Is.TypeOf(typeof(ERDM_BrokerStatus)));
+                var obj = (ERDM_BrokerStatus)dataTreeBranch.ParsedObject!;
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(obj, Is.EqualTo(ERDM_BrokerStatus.DISABLED));
+                }
+            }));
         #endregion
 
         #region ENDPOINT_LIST
