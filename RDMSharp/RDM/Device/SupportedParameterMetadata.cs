@@ -191,6 +191,15 @@ public class SupportedParameterMetadata : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// The commands the device says it supports for the parameter (SUPPORTED_PARAMETERS_ENHANCED, E1.20-2025): the others are taken as
+    /// not supported before the device is asked. What a NACK showed before stays.
+    /// </summary>
+    internal void SetSupportedCommands(bool get, bool set)
+    {
+        UnsupportedCommandClasses |= (get ? ERDM_CommandClass.NONE : ERDM_CommandClass.GET) | (set ? ERDM_CommandClass.NONE : ERDM_CommandClass.SET);
+    }
+
     internal void SetParameterDescription(object parameterDescription)
     {
         ParameterDescription = parameterDescription;

@@ -626,6 +626,24 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
 
         if (process.NackReason == ERDM_NackReason.UNKNOWN_PID)
             removeModulesNotSupported(parameter);
+
+        // a manufacturer specific reason has no meaning without its text: asked for once (NACK_DESCRIPTION, E1.20-2025)
+        if (process.NackReason is ERDM_NackReason nack && parameter != ERDM_Parameter.NACK_DESCRIPTION)
+        {
+            if (NackDescriptionModule.IsManufacturerSpecific(nack))
+                manufacturerNackReasons.TryAdd(nack, 0);
+            nackDescriptionModule()?.Learn(nack);
+        }
+    }
+
+    private readonly ConcurrentDictionary<ERDM_NackReason, byte> manufacturerNackReasons = new();
+    /// <summary>The manufacturer specific NACK reasons the device answered with so far (also those before its modules were made).</summary>
+    internal IEnumerable<ERDM_NackReason> ManufacturerNackReasons => manufacturerNackReasons.Keys;
+
+    private NackDescriptionModule nackDescriptionModule()
+    {
+        lock (_modulesLock)
+            return this._modules.OfType<NackDescriptionModule>().FirstOrDefault();
     }
 
     /// <summary>

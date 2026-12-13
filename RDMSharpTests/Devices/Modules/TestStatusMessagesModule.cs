@@ -1,5 +1,6 @@
 using RDMSharp.Metadata;
 using RDMSharp.PayloadObject;
+using RDMSharp.RDM.Device.Module;
 using RDMSharpTests.Devices.Mock;
 
 namespace RDMSharpTests.RDM.Devices.Modules;
@@ -267,5 +268,50 @@ public class TestStatusMessagesModule
             Assert.That(response.ParameterData, Has.Length.EqualTo(0));
         }
         #endregion
+    }
+
+    /// <summary>The remote module collects the messages: a GET only answers what is new, the console shows them all.</summary>
+    [Test, MaxTime(60000)]
+    public async Task TestRemoteDeviceCollectsMessages()
+    {
+        using MockDevice mockDevice = new MockDevice(DEVCIE_UID);
+        while (!mockDevice.IsInitialized)
+            await Task.Delay(100);
+        var module = mockDevice.Modules.OfType<StatusMessagesModule>().Single();
+
+        var overcurrent = new RDMStatusMessage(subDeviceId: 0, statusType: ERDM_Status.ERROR, statusMessage: ERDM_StatusMessage.OVERCURRENT, dataValue1: 3, dataValue2: 0);
+        generated!.AddStatusMessage(overcurrent);
+        generated.AddStatusMessage(new RDMStatusMessage(subDeviceId: 2, statusType: ERDM_Status.WARNING, statusMessage: ERDM_StatusMessage.UNDERTEMP, dataValue1: 1, dataValue2: 12));
+        Assert.That(await module.RequestMessages(), Is.True);
+        await Wait.UntilAsync(() => module.Entries.Count == 2);
+        var entries = module.Entries.ToDictionary(e => e.StatusMessageId);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(entries[(ushort)ERDM_StatusMessage.OVERCURRENT].Type, Is.EqualTo(ERDM_Status.ERROR));
+            Assert.That(entries[(ushort)ERDM_StatusMessage.OVERCURRENT].Cleared, Is.False);
+            Assert.That(entries[(ushort)ERDM_StatusMessage.OVERCURRENT].Text, Is.EqualTo(overcurrent.FormatedString));
+            Assert.That(entries[(ushort)ERDM_StatusMessage.UNDERTEMP].SubDeviceId, Is.EqualTo(2));
+            Assert.That(entries[(ushort)ERDM_StatusMessage.UNDERTEMP].Type, Is.EqualTo(ERDM_Status.WARNING));
+        }
+
+        // cleared in the device: the entry stays, marked cleared
+        generated.ClearStatusMessage(generated.StatusMessages.Values.First(m => m.EStatusMessage == ERDM_StatusMessage.OVERCURRENT));
+        Assert.That(await module.RequestMessages(), Is.True);
+        await Wait.UntilAsync(() => module.Entries.Single(e => e.StatusMessageId == (ushort)ERDM_StatusMessage.OVERCURRENT).Cleared);
+        var cleared = module.Entries.Single(e => e.StatusMessageId == (ushort)ERDM_StatusMessage.OVERCURRENT);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(cleared.Cleared, Is.True);
+            Assert.That(cleared.Type, Is.EqualTo(ERDM_Status.ERROR));
+            Assert.That(module.Entries, Has.Count.EqualTo(2));
+        }
+
+        // CLEAR_STATUS_ID: the device and the collected ones are empty
+        Assert.That(await module.ClearStatusIds(), Is.True);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(module.Entries, Is.Empty);
+            Assert.That(generated.StatusMessages, Is.Empty);
+        }
     }
 }

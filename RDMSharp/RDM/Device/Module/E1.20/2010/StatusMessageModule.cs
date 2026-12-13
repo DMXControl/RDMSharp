@@ -3,8 +3,43 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace RDMSharp.RDM.Device.Module;
+
+/// <summary>
+/// A status message of a remote device as seen over time: the last message with the same sub-device and status ID, when it came first
+/// and last and whether the device cleared it.
+/// </summary>
+public sealed class StatusMessageEntry
+{
+    public ushort SubDeviceId { get; }
+    public ushort StatusMessageId { get; }
+    /// <summary>ADVISORY, WARNING or ERROR (without the cleared flag).</summary>
+    public ERDM_Status Type { get; }
+    public bool Cleared { get; }
+    public short DataValue1 { get; }
+    public short DataValue2 { get; }
+    /// <summary>The text: from the standard, from STATUS_ID_DESCRIPTION for a manufacturer specific ID, else the ID.</summary>
+    public string Text { get; }
+    public DateTime FirstSeen { get; }
+    public DateTime LastSeen { get; }
+
+    public StatusMessageEntry(RDMStatusMessage message, string text, DateTime firstSeen, DateTime lastSeen)
+    {
+        SubDeviceId = message.SubDeviceId;
+        StatusMessageId = message.StatusMessage;
+        Cleared = message.EStatusType.HasFlag(ERDM_Status.CLEARED) && message.EStatusType != ERDM_Status.CLEARED;
+        Type = Cleared ? (ERDM_Status)((byte)message.EStatusType & 0x0F) : message.EStatusType;
+        DataValue1 = message.DataValue1;
+        DataValue2 = message.DataValue2;
+        Text = text;
+        FirstSeen = firstSeen;
+        LastSeen = lastSeen;
+    }
+
+    public override string ToString() => $"{LastSeen:HH:mm:ss} {SubDeviceId} {Type}{(Cleared ? " (cleared)" : "")}: {Text}";
+}
 
 public sealed class StatusMessagesModule : AbstractParameterIDModule
 {
@@ -37,8 +72,109 @@ public sealed class StatusMessagesModule : AbstractParameterIDModule
         this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.STATUS_MESSAGES, new RDMStatusMessage[0]);
     }
 
+    /// <summary>The most entries kept of a remote device, the oldest go first.</summary>
+    public const int MAX_ENTRIES = 200;
+
+    private readonly ConcurrentDictionary<(ushort SubDevice, ushort Id), StatusMessageEntry> entries = new();
+    private readonly ConcurrentDictionary<ushort, string> statusIdDescriptions = new();
+
+    /// <summary>
+    /// The status messages a remote device reported, newest first. A GET of STATUS_MESSAGES only returns what is new since the last one,
+    /// so they are collected here: a message replaces the one with the same sub-device and status ID, a cleared one marks it cleared.
+    /// </summary>
+    public IReadOnlyList<StatusMessageEntry> Entries => entries.Values.OrderByDescending(e => e.LastSeen).ToList();
+
     protected override void ParameterChanged(ERDM_Parameter parameter, object newValue, object index)
     {
+        if (ParentRemoteDevice is null || parameter != ERDM_Parameter.STATUS_MESSAGES || newValue is not RDMStatusMessage[] messages || messages.Length == 0)
+            return;
+        var now = DateTime.Now;
+        foreach (var message in messages)
+            add(message, now);
+        OnPropertyChanged(nameof(Entries));
+    }
+
+    private void add(RDMStatusMessage message, DateTime now)
+    {
+        var key = (message.SubDeviceId, message.StatusMessage);
+        var text = describe(message);
+        entries.AddOrUpdate(key,
+            _ => new StatusMessageEntry(message, text, now, now),
+            (_, old) => new StatusMessageEntry(message, text, old.FirstSeen, now));
+        while (entries.Count > MAX_ENTRIES)
+        {
+            var oldest = entries.OrderBy(e => e.Value.LastSeen).First().Key;
+            entries.TryRemove(oldest, out _);
+        }
+        if (isManufacturerSpecific(message.StatusMessage) && !statusIdDescriptions.ContainsKey(message.StatusMessage))
+            _ = Task.Run(() => requestStatusIdDescription(message.StatusMessage));
+    }
+
+    private static bool isManufacturerSpecific(ushort id) => id >= 0x8000 && id <= 0xFFDF;
+
+    private string describe(RDMStatusMessage message)
+    {
+        if (statusIdDescriptions.TryGetValue(message.StatusMessage, out string text) && !string.IsNullOrWhiteSpace(text))
+            return text;
+        text = message.FormatedString;
+        return string.IsNullOrWhiteSpace(text) ? $"Status 0x{message.StatusMessage:X4} ({message.DataValue1}, {message.DataValue2})" : text;
+    }
+
+    /// <summary>The text of a manufacturer specific status ID (STATUS_ID_DESCRIPTION), asked for once.</summary>
+    private async Task requestStatusIdDescription(ushort id)
+    {
+        if (!statusIdDescriptions.TryAdd(id, null))
+            return;
+        if (ParentRemoteDevice?.DeviceModel?.GetSupportedParameters()?.Any(p => p.Parameter == ERDM_Parameter.STATUS_ID_DESCRIPTION && p.IsSupported) != true)
+            return;
+        try
+        {
+            if (await ParentRemoteDevice.RequestParameterWithPayload(ERDM_Command.GET_COMMAND, ERDM_Parameter.STATUS_ID_DESCRIPTION, id) is not string text)
+                return;
+            statusIdDescriptions[id] = text;
+            foreach (var entry in entries.Where(e => e.Key.Id == id).ToList())
+                entries[entry.Key] = new StatusMessageEntry(
+                    new RDMStatusMessage(entry.Value.SubDeviceId, entry.Value.Cleared ? entry.Value.Type | ERDM_Status.CLEARED : entry.Value.Type, (ERDM_StatusMessage)id, entry.Value.DataValue1, entry.Value.DataValue2),
+                    text, entry.Value.FirstSeen, entry.Value.LastSeen);
+            OnPropertyChanged(nameof(Entries));
+        }
+        catch (Exception ex)
+        {
+            Logger?.LogError(ex);
+        }
+    }
+
+    /// <summary>Forgets the collected messages of the remote device (the device keeps its own).</summary>
+    public void ClearEntries()
+    {
+        entries.Clear();
+        OnPropertyChanged(nameof(Entries));
+    }
+
+    /// <summary>Asks the remote device for its status messages, all of them from ADVISORY up (STATUS_MESSAGES).</summary>
+    public async Task<bool> RequestMessages()
+    {
+        if (ParentRemoteDevice is null)
+            return false;
+        var answer = await ParentRemoteDevice.RequestParameterWithPayload(ERDM_Command.GET_COMMAND, ERDM_Parameter.STATUS_MESSAGES, ERDM_Status.ADVISORY);
+        if (answer is not RDMStatusMessage[] messages)
+            return false;
+        var now = DateTime.Now;
+        foreach (var message in messages)
+            add(message, now);
+        OnPropertyChanged(nameof(Entries));
+        return true;
+    }
+
+    /// <summary>Clears the status messages in the remote device (CLEAR_STATUS_ID) and the collected ones.</summary>
+    public async Task<bool> ClearStatusIds()
+    {
+        if (ParentRemoteDevice is null)
+            return false;
+        bool ok = await ParentRemoteDevice.SetParameter(ERDM_Parameter.CLEAR_STATUS_ID);
+        if (ok)
+            ClearEntries();
+        return ok;
     }
     public override bool IsHandlingParameter(ERDM_Parameter parameter, ERDM_Command command)
     {

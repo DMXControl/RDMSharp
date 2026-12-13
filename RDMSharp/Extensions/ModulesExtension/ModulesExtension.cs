@@ -29,6 +29,11 @@ public sealed class ModulesExtension : AbstractModulesExtension
         if (parameters.Contains(ERDM_Parameter.COMMS_STATUS))
             _modules.Add(typeof(CommsStatusModule));
 
+        // 0x0016 TEST_DATA (E1.37-5-2024)
+        // test of the RDM line: a pattern of a given length, data sent back
+        if (parameters.Contains(ERDM_Parameter.TEST_DATA))
+            _modules.Add(typeof(TestDataModule));
+
         // 0x0017 COMMS_STATUS_NSC (E1.37-5-2024)
         // statistics of the DMX packets received, cleared with a SET
         if (parameters.Contains(ERDM_Parameter.COMMS_STATUS_NSC))
@@ -43,6 +48,21 @@ public sealed class ModulesExtension : AbstractModulesExtension
         // JSON metadata of manufacturer specific parameters
         if (parameters.Contains(ERDM_Parameter.METADATA_JSON))
             _modules.Add(typeof(MetadataJsonModule));
+
+        // 0x0055 SUPPORTED_PARAMETERS_ENHANCED (E1.20-2025)
+        // the supported parameters with their commands (GET, SET)
+        if (parameters.Contains(ERDM_Parameter.SUPPORTED_PARAMETERS_ENHANCED))
+            _modules.Add(typeof(SupportedParametersEnhancedModule));
+
+        // 0x0057 NACK_DESCRIPTION (E1.20-2025)
+        // the text of a NACK reason, above all of a manufacturer specific one
+        if (parameters.Contains(ERDM_Parameter.NACK_DESCRIPTION))
+            _modules.Add(typeof(NackDescriptionModule));
+
+        // 0x005A ENUM_LABEL (E1.20-2025)
+        // the labels of the values of a manufacturer specific parameter of the data type ENUMERATION
+        if (parameters.Contains(ERDM_Parameter.ENUM_LABEL))
+            _modules.Add(typeof(EnumLabelModule));
 
         // 0x0060 DEVICE_INFO (E1.20-2010)
         // model, footprint, personality, start address, sub-devices and sensors
@@ -283,6 +303,11 @@ public sealed class ModulesExtension : AbstractModulesExtension
         // RDMnet scopes and the static broker address
         if (parameters.Contains(ERDM_Parameter.COMPONENT_SCOPE))
             _modules.Add(typeof(ComponentScopeModule));
+
+        // 0x0801 SEARCH_DOMAIN (E1.33-2019)
+        // DNS domain in which the broker is looked for
+        if (parameters.Contains(ERDM_Parameter.SEARCH_DOMAIN))
+            _modules.Add(typeof(SearchDomainModule));
 
         // 0x0802 TCP_COMMS_STATUS (E1.33-2019)
         // TCP connection to the broker per scope

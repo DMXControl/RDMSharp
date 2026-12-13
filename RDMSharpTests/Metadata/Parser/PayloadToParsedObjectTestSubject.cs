@@ -1518,6 +1518,204 @@ public partial class PayloadToParsedObjectTestSubject
         #region PRESET_PLAYBACK
         #endregion
 
+        #region NACK_DESCRIPTION
+        yield return new PayloadToParseBagData(
+            ERDM_Command.GET_COMMAND,
+            ERDM_Parameter.NACK_DESCRIPTION,
+            new byte[] { 0x80, 0x01 },
+            new Action<DataTreeBranch>((dataTreeBranch) =>
+            {
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(dataTreeBranch.IsUnset, Is.False);
+                    Assert.That(dataTreeBranch.IsEmpty, Is.False);
+                    Assert.That(dataTreeBranch.ParsedObject, Is.Not.Null);
+                }
+                Assert.That(dataTreeBranch.ParsedObject, Is.TypeOf(typeof(ushort)));
+                var obj = (ushort)dataTreeBranch.ParsedObject!;
+                Assert.That(obj, Is.EqualTo(0x8001));
+            }));
+        yield return new PayloadToParseBagData(
+            ERDM_Command.GET_COMMAND_RESPONSE,
+            ERDM_Parameter.NACK_DESCRIPTION,
+            new byte[] { 0x80, 0x01, 0x4C, 0x61, 0x6D, 0x70, 0x20, 0x74, 0x6F, 0x6F, 0x20, 0x68, 0x6F, 0x74 },
+            new Action<DataTreeBranch>((dataTreeBranch) =>
+            {
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(dataTreeBranch.IsUnset, Is.False);
+                    Assert.That(dataTreeBranch.IsEmpty, Is.False);
+                    Assert.That(dataTreeBranch.ParsedObject, Is.Not.Null);
+                }
+                Assert.That(dataTreeBranch.ParsedObject, Is.TypeOf(typeof(RDMNackDescription)));
+                var obj = (RDMNackDescription)dataTreeBranch.ParsedObject!;
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(obj.NackReason, Is.EqualTo(0x8001));
+                    Assert.That(obj.Description, Is.EqualTo("Lamp too hot"));
+                }
+            }));
+        #endregion
+
+        #region ENUM_LABEL
+        yield return new PayloadToParseBagData(
+            ERDM_Command.GET_COMMAND,
+            ERDM_Parameter.ENUM_LABEL,
+            new byte[] { 0x80, 0x10, 0x00, 0x00, 0x00, 0x02 },
+            new Action<DataTreeBranch>((dataTreeBranch) =>
+            {
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(dataTreeBranch.IsUnset, Is.False);
+                    Assert.That(dataTreeBranch.IsEmpty, Is.False);
+                    Assert.That(dataTreeBranch.ParsedObject, Is.Not.Null);
+                }
+                Assert.That(dataTreeBranch.ParsedObject, Is.TypeOf(typeof(GetEnumLabelRequest)));
+                var obj = (GetEnumLabelRequest)dataTreeBranch.ParsedObject!;
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(obj.Pid, Is.EqualTo(0x8010));
+                    Assert.That(obj.EnumIndex, Is.EqualTo(2));
+                }
+            }));
+        yield return new PayloadToParseBagData(
+            ERDM_Command.GET_COMMAND_RESPONSE,
+            ERDM_Parameter.ENUM_LABEL,
+            new byte[] { 0x80, 0x10, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x46, 0x61, 0x73, 0x74 },
+            new Action<DataTreeBranch>((dataTreeBranch) =>
+            {
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(dataTreeBranch.IsUnset, Is.False);
+                    Assert.That(dataTreeBranch.IsEmpty, Is.False);
+                    Assert.That(dataTreeBranch.ParsedObject, Is.Not.Null);
+                }
+                Assert.That(dataTreeBranch.ParsedObject, Is.TypeOf(typeof(RDMEnumLabel)));
+                var obj = (RDMEnumLabel)dataTreeBranch.ParsedObject!;
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(obj.Pid, Is.EqualTo(0x8010));
+                    Assert.That(obj.EnumIndex, Is.EqualTo(2));
+                    Assert.That(obj.EnumIndexMaximum, Is.EqualTo(3));
+                    Assert.That(obj.Description, Is.EqualTo("Fast"));
+                }
+            }));
+        #endregion
+
+        #region SUPPORTED_PARAMETERS_ENHANCED
+        yield return new PayloadToParseBagData(
+            ERDM_Command.GET_COMMAND_RESPONSE,
+            ERDM_Parameter.SUPPORTED_PARAMETERS_ENHANCED,
+            new byte[] { 0x00, 0x82, 0x00, 0x03, 0x80, 0x10, 0x00, 0x01 },
+            new Action<DataTreeBranch>((dataTreeBranch) =>
+            {
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(dataTreeBranch.IsUnset, Is.False);
+                    Assert.That(dataTreeBranch.IsEmpty, Is.False);
+                    Assert.That(dataTreeBranch.ParsedObject, Is.Not.Null);
+                }
+                Assert.That(dataTreeBranch.ParsedObject, Is.TypeOf(typeof(RDMSupportedParameterEnhanced[])));
+                var obj = (RDMSupportedParameterEnhanced[])dataTreeBranch.ParsedObject!;
+                Assert.That(obj, Has.Length.EqualTo(2));
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(obj[0].Parameter, Is.EqualTo(ERDM_Parameter.DEVICE_LABEL));
+                    Assert.That(obj[0].GetSupported, Is.True);
+                    Assert.That(obj[0].SetSupported, Is.True);
+                    Assert.That(obj[1].Pid, Is.EqualTo(0x8010));
+                    Assert.That(obj[1].GetSupported, Is.True);
+                    Assert.That(obj[1].SetSupported, Is.False);
+                }
+            }));
+        #endregion
+
+        #region SEARCH_DOMAIN
+        yield return new PayloadToParseBagData(
+            ERDM_Command.GET_COMMAND_RESPONSE,
+            ERDM_Parameter.SEARCH_DOMAIN,
+            new byte[] { 0x6C, 0x6F, 0x63, 0x61, 0x6C, 0x2E },
+            new Action<DataTreeBranch>((dataTreeBranch) =>
+            {
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(dataTreeBranch.IsUnset, Is.False);
+                    Assert.That(dataTreeBranch.IsEmpty, Is.False);
+                    Assert.That(dataTreeBranch.ParsedObject, Is.Not.Null);
+                }
+                Assert.That(dataTreeBranch.ParsedObject, Is.TypeOf(typeof(string)));
+                var obj = (string)dataTreeBranch.ParsedObject!;
+                Assert.That(obj, Is.EqualTo("local."));
+            }));
+        yield return new PayloadToParseBagData(
+            ERDM_Command.SET_COMMAND,
+            ERDM_Parameter.SEARCH_DOMAIN,
+            new byte[] { 0x73, 0x68, 0x6F, 0x77, 0x2E, 0x6C, 0x61, 0x6E, 0x2E },
+            new Action<DataTreeBranch>((dataTreeBranch) =>
+            {
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(dataTreeBranch.IsUnset, Is.False);
+                    Assert.That(dataTreeBranch.IsEmpty, Is.False);
+                    Assert.That(dataTreeBranch.ParsedObject, Is.Not.Null);
+                }
+                Assert.That(dataTreeBranch.ParsedObject, Is.TypeOf(typeof(string)));
+                var obj = (string)dataTreeBranch.ParsedObject!;
+                Assert.That(obj, Is.EqualTo("show.lan."));
+            }));
+        #endregion
+
+        #region TEST_DATA
+        yield return new PayloadToParseBagData(
+            ERDM_Command.GET_COMMAND,
+            ERDM_Parameter.TEST_DATA,
+            new byte[] { 0x00, 0x04 },
+            new Action<DataTreeBranch>((dataTreeBranch) =>
+            {
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(dataTreeBranch.IsUnset, Is.False);
+                    Assert.That(dataTreeBranch.IsEmpty, Is.False);
+                    Assert.That(dataTreeBranch.ParsedObject, Is.Not.Null);
+                }
+                Assert.That(dataTreeBranch.ParsedObject, Is.TypeOf(typeof(ushort)));
+                var obj = (ushort)dataTreeBranch.ParsedObject!;
+                Assert.That(obj, Is.EqualTo(4));
+            }));
+        yield return new PayloadToParseBagData(
+            ERDM_Command.GET_COMMAND_RESPONSE,
+            ERDM_Parameter.TEST_DATA,
+            new byte[] { 0x00, 0x01, 0x02, 0x03 },
+            new Action<DataTreeBranch>((dataTreeBranch) =>
+            {
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(dataTreeBranch.IsUnset, Is.False);
+                    Assert.That(dataTreeBranch.IsEmpty, Is.False);
+                    Assert.That(dataTreeBranch.ParsedObject, Is.Not.Null);
+                }
+                Assert.That(dataTreeBranch.ParsedObject, Is.TypeOf(typeof(byte[])));
+                var obj = (byte[])dataTreeBranch.ParsedObject!;
+                Assert.That(obj, Is.EqualTo(new byte[] { 0x00, 0x01, 0x02, 0x03 }));
+            }));
+        yield return new PayloadToParseBagData(
+            ERDM_Command.SET_COMMAND,
+            ERDM_Parameter.TEST_DATA,
+            new byte[] { 0xAA, 0x55, 0x00, 0xFF },
+            new Action<DataTreeBranch>((dataTreeBranch) =>
+            {
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(dataTreeBranch.IsUnset, Is.False);
+                    Assert.That(dataTreeBranch.IsEmpty, Is.False);
+                    Assert.That(dataTreeBranch.ParsedObject, Is.Not.Null);
+                }
+                Assert.That(dataTreeBranch.ParsedObject, Is.TypeOf(typeof(byte[])));
+                var obj = (byte[])dataTreeBranch.ParsedObject!;
+                Assert.That(obj, Is.EqualTo(new byte[] { 0xAA, 0x55, 0x00, 0xFF }));
+            }));
+        #endregion
+
         #region DMX_BLOCK_ADDRESS
         yield return new PayloadToParseBagData(
             ERDM_Command.GET_COMMAND_RESPONSE,

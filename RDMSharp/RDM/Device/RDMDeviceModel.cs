@@ -442,7 +442,8 @@ public sealed class RDMDeviceModel : AbstractRDMCache, IRDMDeviceModel
         foreach (var spm in parameters)
         {
             ERDM_Parameter parameter = spm.Parameter;
-            if (parameter == ERDM_Parameter.SUPPORTED_PARAMETERS)
+            // ENUM_LABEL is asked for per parameter with the descriptions, NACK_DESCRIPTION when a NACK with an unknown reason comes
+            if (parameter == ERDM_Parameter.SUPPORTED_PARAMETERS || parameter == ERDM_Parameter.ENUM_LABEL || parameter == ERDM_Parameter.NACK_DESCRIPTION)
                 continue;
             ParameterBag parameterBag = new ParameterBag(parameter, ManufacturerID, DeviceInfo.DeviceModelId, DeviceInfo.SoftwareVersionId);
             var define = MetadataFactory.GetDefine(parameterBag);
@@ -458,6 +459,8 @@ public sealed class RDMDeviceModel : AbstractRDMCache, IRDMDeviceModel
                             break;
                         var result = await requestGetParameterWithPayload(parameterBag, define, CurrentUsedUID, CurrentUsedSubDevice, pid);
                         spm.SetParameterDescription(result);
+                        while (pendingEnumerations.TryDequeue(out var enumeration))
+                            await requestEnumLabels(enumeration);
                     }
                 else if (parameter == ERDM_Parameter.METADATA_JSON)
                 {
@@ -474,6 +477,69 @@ public sealed class RDMDeviceModel : AbstractRDMCache, IRDMDeviceModel
                 else
                     await requestGetParameterWithPayload(parameterBag, define, CurrentUsedUID, CurrentUsedSubDevice);
             }
+            await Task.Delay(GlobalTimers.Instance.UpdateDelayBetweenRequests);
+        }
+    }
+
+    /// <summary>The most labels of one ENUMERATION that are asked for, a device could give up to 2^32.</summary>
+    public const int MAX_ENUM_LABELS = 256;
+
+    private readonly ConcurrentDictionary<ushort, IReadOnlyDictionary<uint, string>> enumLabels = new();
+    // the descriptions of the ENUMERATION parameters whose labels are still to be asked for
+    private readonly ConcurrentQueue<RDMParameterDescription> pendingEnumerations = new();
+    /// <summary>The labels of the parameters of the data type ENUMERATION (ENUM_LABEL, E1.20-2025) by PID and value.</summary>
+    public IReadOnlyDictionary<ushort, IReadOnlyDictionary<uint, string>> EnumLabels => enumLabels;
+
+    /// <summary>
+    /// Asks for the labels of a parameter of the data type ENUMERATION, from its lowest valid value up to the highest the device has a label
+    /// for (at most <see cref="MAX_ENUM_LABELS"/>), and completes its define with them. A value without a label (a NACK) is left out.
+    /// </summary>
+    private async Task requestEnumLabels(RDMParameterDescription description)
+    {
+        if (!this.supportedParameters.TryGetValue(ERDM_Parameter.ENUM_LABEL, out var spm) || !spm.IsSupported || spm.IsSilent)
+            return;
+        var labels = new SortedDictionary<uint, string>();
+        uint first = description.MinValidValue;
+        uint? last = null;
+        for (uint index = first; last is null || index <= last; index++)
+        {
+            var answer = await requestModelParameter(ERDM_Parameter.ENUM_LABEL, new GetEnumLabelRequest(description.ParameterId, index));
+            if (answer is RDMEnumLabel label && label.Pid == description.ParameterId)
+            {
+                labels[label.EnumIndex] = label.Description;
+                last ??= Math.Min(label.EnumIndexMaximum, first + MAX_ENUM_LABELS - 1);
+            }
+            else if (last is null)
+                break; // the first value got no label: the device gives none for this parameter
+            if (index == uint.MaxValue)
+                break;
+        }
+        if (labels.Count == 0)
+            return;
+        enumLabels[description.ParameterId] = labels;
+        MetadataFactory.AddDefineFromParameterDescription(this.CurrentUsedUID, this.CurrentUsedSubDevice, this.DeviceInfo, description, labels);
+    }
+
+    /// <summary>A GET of the model with request data; the parsed answer or <c>null</c> (NACK, no answer).</summary>
+    private async Task<object> requestModelParameter(ERDM_Parameter parameter, object requestValue)
+    {
+        try
+        {
+            var parameterBag = new ParameterBag(parameter, ManufacturerID, DeviceInfo.DeviceModelId, DeviceInfo.SoftwareVersionId);
+            var payload = DataTreeBranch.FromObject(requestValue, null, parameterBag, ERDM_Command.GET_COMMAND);
+            var process = new PeerToPeerProcess(ERDM_Command.GET_COMMAND, CurrentUsedUID, CurrentUsedSubDevice, parameterBag, payload);
+            await runPeerToPeerProcess(process);
+            if (process.State != PeerToPeerProcess.EPeerToPeerProcessState.Finished || process.NackReason.HasValue)
+                return null;
+            return process.ResponsePayloadObject.ParsedObject;
+        }
+        catch (Exception ex)
+        {
+            Logger?.LogError(ex);
+            return null;
+        }
+        finally
+        {
             await Task.Delay(GlobalTimers.Instance.UpdateDelayBetweenRequests);
         }
     }
@@ -529,6 +595,15 @@ public sealed class RDMDeviceModel : AbstractRDMCache, IRDMDeviceModel
 
     private void RDMDeviceModel_ParameterValueAdded(object sender, ParameterValueAddedEventArgs e)
     {
+        if (e.Parameter == ERDM_Parameter.SUPPORTED_PARAMETERS_ENHANCED && e.Value is RDMSupportedParameterEnhanced[] enhanced)
+        {
+            // the device says which commands it supports: the others are not tried (a parameter that is not listed in SUPPORTED_PARAMETERS
+            // is left as it is, it is not added from here)
+            foreach (var entry in enhanced)
+                if (this.supportedParameters.TryGetValue(entry.Parameter, out var spm))
+                    spm.SetSupportedCommands(entry.GetSupported, entry.SetSupported);
+            return;
+        }
         if (e.Parameter == ERDM_Parameter.PARAMETER_DESCRIPTION)
         {
             if (e.Value is not RDMParameterDescription pd)
@@ -537,6 +612,8 @@ public sealed class RDMDeviceModel : AbstractRDMCache, IRDMDeviceModel
             var define = MetadataFactory.GetDefine(new ParameterBag((ERDM_Parameter)pd.ParameterId, this.CurrentUsedUID.ManufacturerID, this.DeviceInfo.DeviceModelId, this.DeviceInfo.SoftwareVersionId));
             if (define is null)
                 MetadataFactory.AddDefineFromParameterDescription(this.CurrentUsedUID, this.CurrentUsedSubDevice, this.DeviceInfo, pd);
+            if (pd.DataType == ERDM_DataType.ENUMERATION)
+                pendingEnumerations.Enqueue(pd);
         }
     }
 

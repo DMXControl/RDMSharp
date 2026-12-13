@@ -204,7 +204,14 @@ public static partial class MetadataFactory
 
         return null;
     }
-    public static void AddDefineFromParameterDescription(UID uid, SubDevice subDevice, RDMDeviceInfo deviceInfo, RDMParameterDescription parameterDescription)
+    /// <summary>The defines that were derived from a PARAMETER_DESCRIPTION: only these are replaced when the labels of an ENUMERATION come.</summary>
+    private static readonly ConcurrentDictionary<ParameterBag, byte> definesFromParameterDescription = new ConcurrentDictionary<ParameterBag, byte>();
+
+    /// <summary>
+    /// Derives a define from a PARAMETER_DESCRIPTION. <paramref name="enumLabels"/> are the labels of a parameter of the data type
+    /// ENUMERATION (ENUM_LABEL, E1.20-2025) by value: with them the define derived before is replaced.
+    /// </summary>
+    public static void AddDefineFromParameterDescription(UID uid, SubDevice subDevice, RDMDeviceInfo deviceInfo, RDMParameterDescription parameterDescription, IReadOnlyDictionary<uint, string> enumLabels = null)
     {
         SubdevicesForRequests[] getRequestSubdeviceRange = null;
         SubdevicesForResponses[] getResponseSubdeviceRange = null;
@@ -243,6 +250,8 @@ public static partial class MetadataFactory
                 getCommandRequest = new Command();
                 OneOfTypes? oneOfType = null;
                 LabeledIntegerType[] labeledIntegerTypes = getLabeledIntegerTypes(parameterDescription);
+                if (enumLabels is { Count: > 0 })
+                    labeledIntegerTypes = enumLabels.OrderBy(l => l.Key).Select(l => new LabeledIntegerType(l.Value, (long)l.Key)).ToArray();
                 switch (parameterDescription.DataType)
                 {
                     case ERDM_DataType.STRING:
@@ -257,6 +266,16 @@ public static partial class MetadataFactory
 
                     case ERDM_DataType.UINT16:
                         oneOfType = new OneOfTypes(new IntegerType<ushort>(name, displayName, null, null, EIntegerType.UInt16, labeledIntegerTypes, labeledIntegerTypes != null, new Range<ushort>[] { new Range<ushort>((ushort)parameterDescription.MinValidValue, (ushort)parameterDescription.MaxValidValue) }, parameterDescription.Unit, (int)Tools.GetNormalizedValue(parameterDescription.Prefix, 1), 1));
+                        break;
+                    // E1.20-2025: an unsigned value whose labels the device gives with ENUM_LABEL, as wide as the parameter
+                    case ERDM_DataType.ENUMERATION when parameterDescription.PDLSize == 1:
+                        oneOfType = new OneOfTypes(new IntegerType<byte>(name, displayName, null, null, EIntegerType.UInt8, labeledIntegerTypes, labeledIntegerTypes != null, new Range<byte>[] { new Range<byte>((byte)parameterDescription.MinValidValue, (byte)parameterDescription.MaxValidValue) }, parameterDescription.Unit, (int)Tools.GetNormalizedValue(parameterDescription.Prefix, 1), 1));
+                        break;
+                    case ERDM_DataType.ENUMERATION when parameterDescription.PDLSize == 2:
+                        oneOfType = new OneOfTypes(new IntegerType<ushort>(name, displayName, null, null, EIntegerType.UInt16, labeledIntegerTypes, labeledIntegerTypes != null, new Range<ushort>[] { new Range<ushort>((ushort)parameterDescription.MinValidValue, (ushort)parameterDescription.MaxValidValue) }, parameterDescription.Unit, (int)Tools.GetNormalizedValue(parameterDescription.Prefix, 1), 1));
+                        break;
+                    case ERDM_DataType.ENUMERATION when parameterDescription.PDLSize == 4:
+                        oneOfType = new OneOfTypes(new IntegerType<uint>(name, displayName, null, null, EIntegerType.UInt32, labeledIntegerTypes, labeledIntegerTypes != null, new Range<uint>[] { new Range<uint>(parameterDescription.MinValidValue, parameterDescription.MaxValidValue) }, parameterDescription.Unit, (int)Tools.GetNormalizedValue(parameterDescription.Prefix, 1), 1));
                         break;
                     case ERDM_DataType.INT16:
                         oneOfType = new OneOfTypes(new IntegerType<short>(name, displayName, null, null, EIntegerType.Int16, labeledIntegerTypes, labeledIntegerTypes != null, new Range<short>[] { new Range<short>((short)parameterDescription.MinValidValue, (short)parameterDescription.MaxValidValue) }, parameterDescription.Unit, (int)Tools.GetNormalizedValue(parameterDescription.Prefix, 1), 1));
@@ -293,7 +312,18 @@ public static partial class MetadataFactory
             setCommandRequest,
             setCommandResponse);
 
-        parameterBagDefineCache.TryAdd(new ParameterBag((ERDM_Parameter)define.PID, define.ManufacturerID, define.DeviceModelID, define.SoftwareVersionID), define);
+        var bag = new ParameterBag((ERDM_Parameter)define.PID, define.ManufacturerID, define.DeviceModelID, define.SoftwareVersionID);
+        if (enumLabels is { Count: > 0 })
+        {
+            // the labels complete a define derived from the description, not one of a JSON or a built in define
+            if (!parameterBagDefineCache.ContainsKey(bag) || definesFromParameterDescription.ContainsKey(bag))
+            {
+                parameterBagDefineCache[bag] = define;
+                definesFromParameterDescription[bag] = 0;
+            }
+        }
+        else if (parameterBagDefineCache.TryAdd(bag, define))
+            definesFromParameterDescription[bag] = 0;
     }
     private static string getDisplayName(RDMParameterDescription parameterDescription)
     {
