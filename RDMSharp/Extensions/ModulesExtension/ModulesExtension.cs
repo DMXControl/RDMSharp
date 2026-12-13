@@ -29,6 +29,11 @@ public sealed class ModulesExtension : AbstractModulesExtension
         if (parameters.Contains(ERDM_Parameter.COMMS_STATUS))
             _modules.Add(typeof(CommsStatusModule));
 
+        // 0x0017 COMMS_STATUS_NSC (E1.37-5-2024)
+        // statistics of the DMX packets received, cleared with a SET
+        if (parameters.Contains(ERDM_Parameter.COMMS_STATUS_NSC))
+            _modules.Add(typeof(CommsStatusNscModule));
+
         // 0x0030 STATUS_MESSAGES (E1.20-2010)
         // status messages of the device and its sub-devices
         if (parameters.Contains(ERDM_Parameter.STATUS_MESSAGES))
@@ -106,11 +111,21 @@ public sealed class ModulesExtension : AbstractModulesExtension
         if (parameters.Contains(ERDM_Parameter.SERIAL_NUMBER))
             _modules.Add(typeof(SerialNumberModule));
 
+        // 0x00D4 DEVICE_INFO_OFFSTAGE (E1.37-5-2024)
+        // DEVICE_INFO in another personality, without switching to it
+        if (parameters.Contains(ERDM_Parameter.DEVICE_INFO_OFFSTAGE))
+            _modules.Add(typeof(DeviceInfoOffstageModule));
+
         // 0x00E0 DMX_PERSONALITY, 0x00E1 DMX_PERSONALITY_DESCRIPTION (E1.20-2010)
         // DMX mode and the descriptions of all modes
         if (parameters.Contains(ERDM_Parameter.DMX_PERSONALITY) ||
             parameters.Contains(ERDM_Parameter.DMX_PERSONALITY_DESCRIPTION))
             _modules.Add(typeof(DMX_PersonalityModule));
+
+        // 0x00E2 DMX_PERSONALITY_ID (E1.37-5-2024)
+        // fixed ID of each personality, the same in every software version
+        if (parameters.Contains(ERDM_Parameter.DMX_PERSONALITY_ID))
+            _modules.Add(typeof(DMXPersonalityIdModule));
 
         // 0x00F0 DMX_START_ADDRESS (E1.20-2010)
         // DMX start address

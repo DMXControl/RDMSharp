@@ -79,18 +79,31 @@ public class GetCommunicationStatusNullStartCodeResponse : AbstractRDMPayloadObj
     }
 
 
-    [DataTreeObjectProperty("additive_checksum", 1)]
+    /// <summary>The value a device sends for a statistic it does not support (the checksum has none, it is sent as 0).</summary>
+    public const uint NotSupported32 = 0xFFFFFFFF;
+    public const ushort NotSupported16 = 0xFFFF;
+
+    /// <summary><c>null</c>: not supported, as the other statistics.</summary>
     public uint? AdditiveChecksumOfMostRecentPacket { get; private set; }
-    [DataTreeObjectProperty("packet_count", 2)]
     public uint? PacketCount { get; private set; }
-    [DataTreeObjectProperty("most_recent_slot_count", 3)]
     public ushort? MostRecentSlotCount { get; private set; }
-    [DataTreeObjectProperty("min_slot_count", 4)]
     public ushort? MinimumSlotCount { get; private set; }
-    [DataTreeObjectProperty("max_slot_count", 5)]
     public ushort? MaximumSlotCount { get; private set; }
-    [DataTreeObjectProperty("error_count", 6)]
     public uint? NumberOfPacketsWithAnError { get; private set; }
+
+    // the fields as sent: every field is there, one not supported with its "Not Supported" value
+    [DataTreeObjectProperty("additive_checksum", 1)]
+    public uint AdditiveChecksumField => AdditiveChecksumOfMostRecentPacket ?? 0;
+    [DataTreeObjectProperty("packet_count", 2)]
+    public uint PacketCountField => PacketCount ?? NotSupported32;
+    [DataTreeObjectProperty("most_recent_slot_count", 3)]
+    public ushort MostRecentSlotCountField => MostRecentSlotCount ?? NotSupported16;
+    [DataTreeObjectProperty("min_slot_count", 4)]
+    public ushort MinimumSlotCountField => MinimumSlotCount ?? NotSupported16;
+    [DataTreeObjectProperty("max_slot_count", 5)]
+    public ushort MaximumSlotCountField => MaximumSlotCount ?? NotSupported16;
+    [DataTreeObjectProperty("error_count", 6)]
+    public uint ErrorCountField => NumberOfPacketsWithAnError ?? NotSupported32;
     public const int PDL = 0x13;
 
     public override string ToString()
@@ -123,12 +136,12 @@ public class GetCommunicationStatusNullStartCodeResponse : AbstractRDMPayloadObj
             this.NumberOfPacketsWithAnError.HasValue,
             false,
             false));
-        data.AddRange(Tools.ValueToData(this.AdditiveChecksumOfMostRecentPacket));
-        data.AddRange(Tools.ValueToData(this.PacketCount));
-        data.AddRange(Tools.ValueToData(this.MostRecentSlotCount));
-        data.AddRange(Tools.ValueToData(this.MinimumSlotCount));
-        data.AddRange(Tools.ValueToData(this.MaximumSlotCount));
-        data.AddRange(Tools.ValueToData(this.NumberOfPacketsWithAnError));
+        data.AddRange(Tools.ValueToData(this.AdditiveChecksumField));
+        data.AddRange(Tools.ValueToData(this.PacketCountField));
+        data.AddRange(Tools.ValueToData(this.MostRecentSlotCountField));
+        data.AddRange(Tools.ValueToData(this.MinimumSlotCountField));
+        data.AddRange(Tools.ValueToData(this.MaximumSlotCountField));
+        data.AddRange(Tools.ValueToData(this.ErrorCountField));
         return data.ToArray();
     }
 }
