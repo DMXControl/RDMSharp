@@ -35,10 +35,14 @@ public sealed class RealTimeClockModule : AbstractParameterIDModule
         }
     }
     /// <summary>
-    /// Sets the clock of every remote device that has one to the time of this computer: once it is read and then every
-    /// <see cref="GlobalTimers.RealTimeClockUpdateTimerInterval"/>. Switched off, the clocks of the devices are only read.
+    /// Sets the clock of every remote device that has one to the time of this computer if it is off by more than
+    /// <see cref="SyncTolerance"/>: once it is read and then every <see cref="GlobalTimers.RealTimeClockUpdateTimerInterval"/>
+    /// (<see cref="SyncClockIfNeeded"/>). Switched off, the clocks of the devices are only read.
     /// </summary>
     public static bool SyncRemoteClocks { get; set; } = true;
+
+    /// <summary>How far the clock of a remote device may be off before it is set automatically (the clock has whole seconds only).</summary>
+    public static TimeSpan SyncTolerance { get; set; } = TimeSpan.FromSeconds(2);
 
     public RealTimeClockModule() : base(
         _moduleName,
@@ -55,7 +59,7 @@ public sealed class RealTimeClockModule : AbstractParameterIDModule
         {
             await Task.Delay(500);
             if (SyncRemoteClocks)
-                await SetClock(DateTime.Now);
+                await SyncClockIfNeeded();
         });
     }
     protected override void OnDispose()
@@ -67,7 +71,7 @@ public sealed class RealTimeClockModule : AbstractParameterIDModule
     private void Instance_RealTimeClockUpdateTimerElapsed(object sender, EventArgs e)
     {
         if (SyncRemoteClocks)
-            RunSafe(() => SetClock(DateTime.Now));
+            RunSafe(() => SyncClockIfNeeded());
     }
 
     protected override void OnParentGeneratedDeviceChanged(AbstractGeneratedRDMDevice device)
@@ -89,6 +93,24 @@ public sealed class RealTimeClockModule : AbstractParameterIDModule
                 break;
         }
     }
+
+    /// <summary>
+    /// Reads the clock of the remote device again and sets it to the time of this computer only if it is off by more than
+    /// <see cref="SyncTolerance"/> or has no value. Returns whether it was set.
+    /// </summary>
+    public async Task<bool> SyncClockIfNeeded()
+    {
+        if (ParentRemoteDevice is null)
+            return false;
+        await ParentRemoteDevice.RequestParameter(ERDM_Command.GET_COMMAND, ERDM_Parameter.REAL_TIME_CLOCK);
+        if (!NeedsSync(RealTimeClock, DateTime.Now))
+            return false;
+        return await SetClock(DateTime.Now);
+    }
+
+    /// <summary>Whether a clock that reads <paramref name="clock"/> at <paramref name="now"/> has to be set.</summary>
+    public static bool NeedsSync(DateTime? clock, DateTime now)
+        => clock is not DateTime value || (value - now).Duration() > SyncTolerance;
 
     public async Task<bool> SetClock(DateTime dateTime)
     {

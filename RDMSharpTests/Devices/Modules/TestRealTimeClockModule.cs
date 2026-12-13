@@ -121,6 +121,38 @@ public class TestRealTimeClockModule
         await semaphoreSlim.WaitAsync();
     }
 
+    [Test]
+    public void TestNeedsSync()
+    {
+        var now = new DateTime(2026, 12, 13, 12, 0, 0, 900);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(RealTimeClockModule.NeedsSync(null, now), Is.True, "no value");
+            Assert.That(RealTimeClockModule.NeedsSync(new DateTime(2026, 12, 13, 12, 0, 0), now), Is.False, "whole seconds only");
+            Assert.That(RealTimeClockModule.NeedsSync(new DateTime(2026, 12, 13, 12, 0, 2), now), Is.False, "within the tolerance");
+            Assert.That(RealTimeClockModule.NeedsSync(new DateTime(2026, 12, 13, 12, 0, 5), now), Is.True, "ahead");
+            Assert.That(RealTimeClockModule.NeedsSync(new DateTime(2026, 12, 13, 11, 59, 50), now), Is.True, "behind");
+            Assert.That(RealTimeClockModule.NeedsSync(new DateTime(2020, 1, 1), now), Is.True, "not set");
+        }
+    }
+
+    [Test, Retry(3)]
+    public async Task TestSyncOnlyIfNeeded()
+    {
+        Assert.That(generated, Is.Not.Null);
+        var generatedModule = generated.Modules.OfType<RealTimeClockModule>().Single();
+
+        using MockDevice mockDevice = new MockDevice(DEVCIE_UID);
+        await Wait.UntilAsync(() => mockDevice.IsInitialized && mockDevice.Modules.OfType<RealTimeClockModule>().Any());
+        var module = mockDevice.Modules.OfType<RealTimeClockModule>().Single();
+
+        Assert.That(await module.SyncClockIfNeeded(), Is.False, "the clock of the device is right: not set");
+
+        generatedModule.RealTimeClock = new DateTime(2020, 1, 1, 8, 0, 0);
+        Assert.That(await module.SyncClockIfNeeded(), Is.True, "the clock of the device is off: set");
+        Assert.That(RealTimeClockModule.NeedsSync(generatedModule.RealTimeClock, DateTime.Now), Is.False, "the device took the time");
+    }
+
     class RealTimeClockModuleMockDevice : MockGeneratedDevice1
     {
         public RealTimeClockModuleMockDevice(UID uid) : base(uid, new IModule[] { new RealTimeClockModule() })
