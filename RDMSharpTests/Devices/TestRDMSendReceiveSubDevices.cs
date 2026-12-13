@@ -91,6 +91,9 @@ public class TestRDMSendReceiveSubDevices
                 await Task.Delay(10);
             while (remote.SubDevices.Count < SUBDEVICE_COUNT + 1 || !remote.SubDevices.Cast<IRDMRemoteDevice>().All(sd => sd.AllDataPulled))
                 await Task.Delay(100);
+            // under load (the whole suite) the root may be busy reading its parameters for a while: wait for its first poll,
+            // then a while longer to see that no sub device polls
+            await Wait.UntilAsync(() => !queued.IsEmpty, 30000);
             await Task.Delay(Math.Max(500, GlobalTimers.Instance.QueuedUpdateTime * 3));
         }
         finally
