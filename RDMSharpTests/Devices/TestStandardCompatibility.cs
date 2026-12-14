@@ -1,4 +1,5 @@
 ﻿using RDMSharp.Metadata;
+using RDMSharp.PayloadObject;
 using RDMSharp.RDM.Device.Module;
 using RDMSharpTests.Devices.Mock;
 using System.Collections.Concurrent;
@@ -183,6 +184,92 @@ public class TestStandardCompatibility
         {
             foreach (var r in oldRemote.Concat(newRemote)) r.Dispose();
             foreach (var g in oldGenerated.Concat(newGenerated)) g.Dispose();
+        }
+    }
+
+    private const ushort SUBDEVICES = 3;
+
+    /// <summary>
+    /// What a request asks of which sub-device: a packed request for the parameter in it, PACKED_PID_SUB for every sub-device of its
+    /// range (the root and its sub-devices are each a model of their own, see <see cref="RDMDeviceModel.IsModelOf"/>).
+    /// </summary>
+    private static IEnumerable<(ushort SubDevice, ERDM_Parameter Parameter)> asked(RDMMessage m)
+    {
+        if (m.Value is GetPackedPidSubRequest sub)
+        {
+            int last = sub.SubDeviceCount == GetPackedPidSubRequest.ALL_SUBDEVICES ? SUBDEVICES : sub.FirstSubDevice + sub.SubDeviceCount - 1;
+            for (int s = sub.FirstSubDevice; s <= last; s++)
+                yield return ((ushort)s, (ERDM_Parameter)sub.Pid);
+            yield break;
+        }
+        yield return (m.SubDevice.ID, about(m));
+    }
+
+    [Test, MaxTime(180000)]
+    public async Task TestNewStandardDevicesWithSubDevicesReadPacked()
+    {
+        const int COUNT = 3;
+        var generated = new MockGeneratedDeviceWithSubDeviceMaster1[COUNT];
+        var remote = new MockDevice[COUNT];
+        try
+        {
+            for (int k = 0; k < COUNT; k++)
+            {
+                generated[k] = new MockGeneratedDeviceWithSubDeviceMaster1(new UID(0x0A55, (uint)(700 + k)), SUBDEVICES, newStandardModules());
+                // other addresses on every device: a value of one device must not end up at another of the model
+                foreach (var sd in generated[k].SubDevices.OfType<AbstractGeneratedRDMDevice>().Where(d => !d.Subdevice.IsRoot))
+                    sd.DMXAddress = (ushort)(100 * (k + 1) + sd.Subdevice.ID);
+            }
+            for (int k = 0; k < COUNT; k++)
+                remote[k] = new MockDevice(generated[k].UID);
+
+            await Wait.UntilAsync(() => remote.All(r => r.SubDevices?.Count == SUBDEVICES + 1));
+            await Wait.UntilAsync(() => remote.All(r => r.SubDevices.Cast<IRDMRemoteDevice>().All(sd => sd.AllDataPulled)));
+            await Wait.UntilAsync(() => remote.All(r => r.SubDevices.Cast<AbstractRemoteRDMDevice>().All(sd => sd.Sensors.Count == 1 && sd.Sensors[0].Description is not null)));
+
+            var uids = remote.Select(r => r.UID).ToHashSet();
+            var gets = requests.Where(m => uids.Contains(m.DestUID) && m.Command == ERDM_Command.GET_COMMAND).ToArray();
+            var remoteSubs = remote.Select(r => r.SubDevices.Cast<AbstractRemoteRDMDevice>().ToArray()).ToArray();
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(gets.Count(m => m.Parameter == ERDM_Parameter.PACKED_PID_SUB), Is.GreaterThan(0), "the sub-devices are read through their root");
+
+                // one model per sub-device number for all devices, and the root has one of its own
+                for (ushort s = 0; s <= SUBDEVICES; s++)
+                {
+                    var models = remoteSubs.Select(subs => subs.Single(sd => sd.Subdevice.ID == s).DeviceModel).Distinct().ToArray();
+                    Assert.That(models, Has.Length.EqualTo(1), $"sub-device {s}: one model for all devices");
+                }
+                Assert.That(remoteSubs[0].Select(sd => sd.DeviceModel).Distinct().Count(), Is.EqualTo(SUBDEVICES + 1), "the root and every sub-device number are models of their own");
+
+                // the parameters of a model are asked of one device only, also when they come packed
+                var byDevice = gets.SelectMany(m => asked(m).Select(a => (m.DestUID, a.SubDevice, a.Parameter))).ToArray();
+                foreach (var group in byDevice.Where(a => BLUEPRINT.Contains(a.Parameter)).GroupBy(a => (a.Parameter, a.SubDevice)).OrderBy(g => g.Key))
+                    TestContext.Out.WriteLine($"{group.Key.Parameter} sub-device {group.Key.SubDevice}: {group.Count()}x, of {string.Join(", ", group.Select(a => a.DestUID).Distinct())}");
+                TestContext.Out.WriteLine($"PACKED_PID_SUB: {gets.Count(m => m.Parameter == ERDM_Parameter.PACKED_PID_SUB)}, PACKED_PID_INDEX: {gets.Count(m => m.Parameter == ERDM_Parameter.PACKED_PID_INDEX)}, all GETs: {gets.Length}");
+                Assert.That(byDevice.Count(a => a.Parameter == ERDM_Parameter.SENSOR_DEFINITION), Is.GreaterThan(0), "the test sees the requests");
+                foreach (var parameter in BLUEPRINT)
+                    for (ushort s = 0; s <= SUBDEVICES; s++)
+                    {
+                        var askedDevices = byDevice.Where(a => a.Parameter == parameter && a.SubDevice == s).Select(a => a.DestUID).Distinct().ToArray();
+                        Assert.That(askedDevices, Has.Length.LessThanOrEqualTo(1), $"{parameter} of sub-device {s} is a parameter of the model: asked of {string.Join(", ", askedDevices)}");
+                    }
+
+                // the values are those of the device itself, and the root and its sub-devices do not mix theirs
+                for (int k = 0; k < COUNT; k++)
+                    foreach (var sd in generated[k].SubDevices.OfType<AbstractGeneratedRDMDevice>())
+                    {
+                        var rem = remoteSubs[k].Single(r => r.Subdevice == sd.Subdevice);
+                        Assert.That(rem.Sensors[0].Description, Is.EqualTo(sd.Sensors[0].Description), $"{rem.UID} sub-device {sd.Subdevice.ID}");
+                        if (!sd.Subdevice.IsRoot)
+                            Assert.That(rem.GetAllParameterValues()[ERDM_Parameter.DMX_START_ADDRESS], Is.EqualTo(sd.DMXAddress), $"{rem.UID} sub-device {sd.Subdevice.ID}");
+                    }
+            }
+        }
+        finally
+        {
+            foreach (var r in remote) r?.Dispose();
+            foreach (var g in generated) g?.Dispose();
         }
     }
 }
