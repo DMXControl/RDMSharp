@@ -824,6 +824,13 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
             sensor.UpdateDescription(sd);
         sensor.UpdateValue(sensorValue);
     }
+    private bool isSubscribedSensor(byte sensor)
+    {
+        QueuedMessageSensorSubscribeModule module;
+        lock (_modulesLock)
+            module = this._modules.OfType<QueuedMessageSensorSubscribeModule>().FirstOrDefault();
+        return module?.IsSubscribed(sensor) ?? false;
+    }
     private bool isParked(ERDM_Parameter parameter, object index)
     {
         return unansweredRequests.ContainsKey((parameter, index));
@@ -870,7 +877,7 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
                     tryAddParameterMetadata(parameter);
                     continue;
                 case ERDM_Parameter.STATUS_MESSAGES:
-                    await requestParameter(parameter, ERDM_Status.NONE);
+                    await requestParameter(parameter, ERDM_Status.ADVISORY);
                     continue;
             }
             tryAddParameterMetadata(parameter);
@@ -969,6 +976,9 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
                     updateTime = TimeSpan.FromMilliseconds(milliseconds);
                 if (GlobalTimers.Instance.ParameterUpdateTimeLimit >= 0 && updateTime.TotalMilliseconds > GlobalTimers.Instance.ParameterUpdateTimeLimit)
                     updateTime = TimeSpan.FromMilliseconds(GlobalTimers.Instance.ParameterUpdateTimeLimit);
+                // a sensor whose value comes by queued messages (QUEUED_MESSAGE_SENSOR_SUBSCRIBE) is polled only as a fallback
+                if (bag.Parameter == ERDM_Parameter.SENSOR_VALUE && bag.Index is byte sensor && isSubscribedSensor(sensor))
+                    updateTime = TimeSpan.FromMilliseconds(Math.Max(updateTime.TotalMilliseconds, GlobalTimers.Instance.SubscribedSensorUpdateTime));
 
                 if (loopDetectionCache.Any(b => b.Parameter == bag.Parameter && b.Index == bag.Index))
                     return;

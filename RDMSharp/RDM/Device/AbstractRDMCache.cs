@@ -455,7 +455,8 @@ public abstract class AbstractRDMCache : IDisposable
                 switch (parameterBag.PID)
                 {
                     case ERDM_Parameter.STATUS_MESSAGES:
-                        i = (byte)0;
+                        // all messages from ADVISORY up: STATUS_NONE is meant to answer none (most devices answer it empty or with a NACK)
+                        i = (byte)ERDM_Status.ADVISORY;
                         break;
                 }
 

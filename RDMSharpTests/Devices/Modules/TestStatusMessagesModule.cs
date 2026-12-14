@@ -314,4 +314,39 @@ public class TestStatusMessagesModule
             Assert.That(generated.StatusMessages, Is.Empty);
         }
     }
+
+    /// <summary>
+    /// The device is asked for its messages from ADVISORY up, without a button: STATUS_NONE is meant to answer none, most devices answer
+    /// it empty or with a NACK.
+    /// </summary>
+    [Test, MaxTime(60000)]
+    public async Task TestRemoteDeviceAsksForAdvisoryAndUp()
+    {
+        var types = new System.Collections.Concurrent.ConcurrentQueue<byte>();
+        GlobalTestSetup.DropRequest = m =>
+        {
+            if (m.DestUID == DEVCIE_UID && m.Command == ERDM_Command.GET_COMMAND && m.Parameter == ERDM_Parameter.STATUS_MESSAGES && m.ParameterData?.Length == 1)
+                types.Enqueue(m.ParameterData[0]);
+            return false;
+        };
+        try
+        {
+            generated!.AddStatusMessage(new RDMStatusMessage(subDeviceId: 0, statusType: ERDM_Status.WARNING, statusMessage: ERDM_StatusMessage.UNDERTEMP, dataValue1: 1, dataValue2: 12));
+            using MockDevice mockDevice = new MockDevice(DEVCIE_UID);
+            while (!mockDevice.IsInitialized)
+                await Task.Delay(100);
+            var module = mockDevice.Modules.OfType<StatusMessagesModule>().Single();
+            await Wait.UntilAsync(() => module.Entries.Count == 1);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(module.Entries, Has.Count.EqualTo(1), "collected without a button");
+                Assert.That(types, Is.Not.Empty);
+                Assert.That(types, Is.All.EqualTo((byte)ERDM_Status.ADVISORY));
+            }
+        }
+        finally
+        {
+            GlobalTestSetup.DropRequest = null;
+        }
+    }
 }

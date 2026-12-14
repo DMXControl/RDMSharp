@@ -44,6 +44,11 @@ public sealed class ModulesExtension : AbstractModulesExtension
         if (parameters.Contains(ERDM_Parameter.STATUS_MESSAGES))
             _modules.Add(typeof(StatusMessagesModule));
 
+        // 0x0034 QUEUED_MESSAGE_SENSOR_SUBSCRIBE (E1.20-2025)
+        // the sensors whose values come by queued messages
+        if (parameters.Contains(ERDM_Parameter.QUEUED_MESSAGE_SENSOR_SUBSCRIBE))
+            _modules.Add(typeof(QueuedMessageSensorSubscribeModule));
+
         // 0x0053 METADATA_JSON (E1.37-5-2024)
         // JSON metadata of manufacturer specific parameters
         if (parameters.Contains(ERDM_Parameter.METADATA_JSON))
@@ -54,10 +59,20 @@ public sealed class ModulesExtension : AbstractModulesExtension
         if (parameters.Contains(ERDM_Parameter.SUPPORTED_PARAMETERS_ENHANCED))
             _modules.Add(typeof(SupportedParametersEnhancedModule));
 
+        // 0x0056 CONTROLLER_FLAG_SUPPORT (E1.20-2025)
+        // the flags of the controller the device understands
+        if (parameters.Contains(ERDM_Parameter.CONTROLLER_FLAG_SUPPORT))
+            _modules.Add(typeof(ControllerFlagSupportModule));
+
         // 0x0057 NACK_DESCRIPTION (E1.20-2025)
         // the text of a NACK reason, above all of a manufacturer specific one
         if (parameters.Contains(ERDM_Parameter.NACK_DESCRIPTION))
             _modules.Add(typeof(NackDescriptionModule));
+
+        // 0x0058 PACKED_PID_SUB, 0x0059 PACKED_PID_INDEX (E1.20-2025)
+        // one parameter of many sub-devices, or many indices of one parameter, in one message
+        if (parameters.Contains(ERDM_Parameter.PACKED_PID_SUB) || parameters.Contains(ERDM_Parameter.PACKED_PID_INDEX))
+            _modules.Add(typeof(PackedPidModule));
 
         // 0x005A ENUM_LABEL (E1.20-2025)
         // the labels of the values of a manufacturer specific parameter of the data type ENUMERATION

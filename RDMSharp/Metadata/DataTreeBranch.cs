@@ -148,12 +148,16 @@ public readonly struct DataTreeBranch : IEquatable<DataTreeBranch>
                                 {
                                     Type expectedType = Nullable.GetUnderlyingType(constructorParameter.ParameterType) ?? constructorParameter.ParameterType;
 
-                                    if (value is null)
+                                    if (value is null && expectedType.IsArray)
+                                        value = Array.CreateInstance(expectedType.GetElementType(), 0); // an empty list has no children: an empty array, not null
+                                    else if (value is null)
                                         if (expectedType.IsValueType)
                                             value = Activator.CreateInstance(expectedType); // set to default value if null so it can be assigned to value types, if the parameter is nullable this will be overwritten to null in the constructor invoke and if not it will be set to default value which is the best we can do in this case
 
                                     if (expectedType == value?.GetType() || value is null)
                                         parameters.Add(value);
+                                    else if (value is object[] { Length: 0 } && expectedType.IsArray)
+                                        parameters.Add(Array.CreateInstance(expectedType.GetElementType(), 0));
                                     else if (value is object[] compoundObjectArray)
                                     {
                                         ConstructorInfo constructorCompound = constructorParameter.ParameterType.GetElementType().GetConstructors().FirstOrDefault(c => c.GetCustomAttribute<DataTreeObjectConstructorAttribute>() is DataTreeObjectConstructorAttribute);

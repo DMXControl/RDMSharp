@@ -17,6 +17,7 @@ public class GlobalTimers
     public const int DefaultUpdateDelayBetweenQueuedUpdateRequests = 200; // 200 milliseconds
     public const int DefaultUpdateDelayBetweenNonQueuedUpdateRequests = 500; // 500 milliseconds
     public const int DefaultPresentLostTime = 15000; // 15 seconds
+    public const int DefaultSubscribedSensorUpdateTime = 600000; // 10 minutes
 
     public const int DefaultDiscoveryTimeout = 5; // 5 milliseconds
     public const int DefaultRequestTimeout = 10000; // 10 seconds
@@ -33,6 +34,11 @@ public class GlobalTimers
     public int UpdateDelayBetweenQueuedUpdateRequests { get; set; } = DefaultUpdateDelayBetweenQueuedUpdateRequests;
     public int UpdateDelayBetweenNonQueuedUpdateRequests { get; set; } = DefaultUpdateDelayBetweenNonQueuedUpdateRequests;
     public int PresentLostTime { get; set; } = DefaultPresentLostTime;
+    /// <summary>
+    /// How often a sensor is polled whose value the device reports by queued messages (QUEUED_MESSAGE_SENSOR_SUBSCRIBE): only as a
+    /// fallback, in case a message gets lost. Not shortened by the limit of the other parameters.
+    /// </summary>
+    public int SubscribedSensorUpdateTime { get; set; } = DefaultSubscribedSensorUpdateTime;
 
     public int DiscoveryTimeout { get; set; } = DefaultDiscoveryTimeout;
     /// <summary>
@@ -207,6 +213,7 @@ public class GlobalTimers
         UpdateDelayBetweenQueuedUpdateRequests = DefaultUpdateDelayBetweenQueuedUpdateRequests;
         UpdateDelayBetweenNonQueuedUpdateRequests = DefaultUpdateDelayBetweenNonQueuedUpdateRequests;
         PresentLostTime = DefaultPresentLostTime;
+        SubscribedSensorUpdateTime = DefaultSubscribedSensorUpdateTime;
 
         DiscoveryTimeout = DefaultDiscoveryTimeout;
         RequestTimeout = DefaultRequestTimeout;
@@ -228,6 +235,7 @@ public class GlobalTimers
         UpdateDelayBetweenQueuedUpdateRequests = 0;
         UpdateDelayBetweenNonQueuedUpdateRequests = 0;
         PresentLostTime = 10000;
+        SubscribedSensorUpdateTime = 5000;
 
         DiscoveryTimeout = 15;
         MissedRequestRetryInterval = 300;

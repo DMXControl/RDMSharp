@@ -33,10 +33,10 @@ internal sealed class MockGeneratedDeviceWithSubDeviceMaster1 : MockGeneratedDev
 
     public override bool SupportQueued => true;
 
-    public MockGeneratedDeviceWithSubDeviceMaster1(UID uid, ushort subDevicesCount) : base(uid, getSubDevices(uid, subDevicesCount), GetModulesMaster())
+    public MockGeneratedDeviceWithSubDeviceMaster1(UID uid, ushort subDevicesCount, params IModule[] extraModules) : base(uid, getSubDevices(uid, subDevicesCount), GetModulesMaster(extraModules))
     {
     }
-    private static IReadOnlyCollection<IModule> GetModulesMaster()
+    private static IReadOnlyCollection<IModule> GetModulesMaster(IModule[] extraModules)
     {
         return new IModule[] {
             new DeviceLabelModule("Dummy Device Master"),
@@ -49,7 +49,7 @@ internal sealed class MockGeneratedDeviceWithSubDeviceMaster1 : MockGeneratedDev
             new SlotsModule(),
             new SensorsModule(SENSORS),
             new StatusMessagesModule()
-        };
+        }.Concat(extraModules ?? Array.Empty<IModule>()).ToArray();
     }
 
     private static MockGeneratedDeviceWithSubDeviceSub1[] getSubDevices(UID uid, ushort count)

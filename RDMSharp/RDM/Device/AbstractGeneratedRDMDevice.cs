@@ -430,6 +430,9 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
         await base.OnResponseMessage(rdmMessage);
     }
 
+    /// <summary>A request packed into PACKED_PID_SUB or PACKED_PID_INDEX, answered as if it came by itself.</summary>
+    internal RDMMessage ProcessPackedRequest(RDMMessage rdmMessage) => processRequestMessage(rdmMessage);
+
     protected RDMMessage processRequestMessage(RDMMessage rdmMessage)
     {
         RDMMessage response = null;
@@ -863,6 +866,11 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
     private void updateParameterBag(ERDM_Parameter parameter, object index = null)
     {
         if (!IsInitialized || !_initialized)
+            return;
+        // a device that tells which sensors it reports (QUEUED_MESSAGE_SENSOR_SUBSCRIBE) queues only their values; the others are polled
+        if (parameter == ERDM_Parameter.SENSOR_VALUE && index is byte sensor
+            && _modules.OfType<QueuedMessageSensorSubscribeModule>().FirstOrDefault() is QueuedMessageSensorSubscribeModule subscribe
+            && !subscribe.IsSubscribed(sensor))
             return;
         try
         {
