@@ -73,6 +73,22 @@ public static class Constants
 }
 public static class Tools
 {
+    /// <summary>The text in ASCII, for a controller without UTF-8: accents are left out (é → e), other characters become '?'.</summary>
+    public static string ToAscii(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return text;
+        var builder = new StringBuilder(text.Length);
+        foreach (char c in text.Normalize(NormalizationForm.FormD))
+        {
+            if (c < 0x80)
+                builder.Append(c);
+            else if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark)
+                builder.Append(char.IsLowSurrogate(c) ? string.Empty : "?");
+        }
+        return builder.ToString();
+    }
+
     public static int GenerateHashCode<T>(this IEnumerable<T> enumerable)
     {
         int hash = 0;

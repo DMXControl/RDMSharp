@@ -57,6 +57,10 @@ public sealed class RDMPersonalityModel : AbstractRDMCache
     public readonly IReadOnlyCollection<ERDM_Parameter> SupportedPersonalityBlueprintParameters;
 
     private readonly UID currentUsedUid;
+    private readonly RDMDeviceModel deviceModel;
+    // e.g. the SLOT_DESCRIPTIONs of the personality, as far as the device model says so
+    protected override bool canReadPackedIndex(ERDM_Parameter parameter) => deviceModel?.CanReadPacked(ERDM_Parameter.PACKED_PID_INDEX, parameter) ?? false;
+    protected override ERDM_ControllerFlags controllerFlags() => deviceModel?.ControllerFlags ?? ERDM_ControllerFlags.None;
 
     public string Description { get; private set; }
     public ushort SlotCount { get; private set; }
@@ -73,6 +77,7 @@ public sealed class RDMPersonalityModel : AbstractRDMCache
         this.ParameterValueAdded += RDMDeviceModel_ParameterValueAdded;
         if (remoteRDMDevice is AbstractRemoteRDMDevice rd)
         {
+            deviceModel = rd.DeviceModel;
             SupportedPersonalityBlueprintParameters = rd.DeviceModel.GetSupportedBlueprintModelPersonalityParameters().Select(spm => spm.Parameter).ToList();
             if (remoteRDMDevice.ParameterValues.TryGetValue(ERDM_Parameter.DMX_PERSONALITY_DESCRIPTION, out object obj) && obj is ConcurrentDictionary<object, object> dict)
             {

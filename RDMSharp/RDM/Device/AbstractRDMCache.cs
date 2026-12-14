@@ -227,8 +227,15 @@ public abstract class AbstractRDMCache : IDisposable
             if (parameterMetadataBag.TryAdd(pid, new ParameterMetadata(pid)))
                 ParameterMetadataAdded?.InvokeFailSafe(this, parameterMetadataBag[pid]);
     }
+    /// <summary>
+    /// The flags of the controller set in a request (E1.20-2025, in the field of the message count): only those the device says it
+    /// understands (CONTROLLER_FLAG_SUPPORT), none for a device that does not tell.
+    /// </summary>
+    protected virtual ERDM_ControllerFlags controllerFlags() => ERDM_ControllerFlags.None;
+
     internal async Task runPeerToPeerProcess(PeerToPeerProcess ptpProcess)
     {
+        ptpProcess.ControllerFlags = controllerFlags();
         ptpProcess.BeforeSendMessage = OnSendRDMMessage;
         ptpProcess.ResponseMessage = OnResponseMessage;
         tryAddParameterMetadata(ptpProcess.ParameterBag.PID);
@@ -439,6 +446,53 @@ public abstract class AbstractRDMCache : IDisposable
         ERDM_Parameter.FTC_TRANSFER_DOWNLOAD,
     };
 
+    /// <summary>Whether the indices of <paramref name="parameter"/> may be read packed into PACKED_PID_INDEX (E1.20-2025).</summary>
+    protected virtual bool canReadPackedIndex(ERDM_Parameter parameter) => false;
+    /// <summary>A value that was read packed (PACKED_PID_INDEX or PACKED_PID_SUB) and stored: no process of the parameter itself ran.</summary>
+    protected virtual void OnPackedValueRead(ERDM_Parameter parameter, object index, DataTreeBranch value)
+    {
+    }
+
+    /// <summary>
+    /// Reads the indices <paramref name="indices"/> of <paramref name="parameterBag"/> packed into PACKED_PID_INDEX, a run of following
+    /// indices in as few messages as fit, and stores them. The indices read; empty if the device does not answer it (then each index
+    /// is asked by itself). A run ends at the first index the device has no value for.
+    /// </summary>
+    private async Task<HashSet<long>> readPackedIndices(ParameterBag parameterBag, MetadataJSONObjectDefine define, UID uid, SubDevice subDevice, Type indexType, IEnumerable<(long First, long Count)> runs)
+    {
+        var read = new HashSet<long>();
+        var packedBag = new ParameterBag(ERDM_Parameter.PACKED_PID_INDEX, parameterBag.ManufacturerID, parameterBag.DeviceModelID, parameterBag.SoftwareVersionID);
+        foreach (var (first, count) in runs)
+        {
+            long next = first, end = first + count;
+            while (next < end && next >= 0 && next <= ushort.MaxValue)
+            {
+                ushort itemCount = (ushort)Math.Min(end - next, ushort.MaxValue - 1); // 0xFFFF is "all data"
+                var request = new GetPackedPidIndexRequest((ushort)parameterBag.PID, (ushort)next, itemCount);
+                var ptpProcess = new PeerToPeerProcess(ERDM_Command.GET_COMMAND, uid, subDevice, packedBag,
+                    DataTreeBranch.FromObject(request, null, packedBag, ERDM_Command.GET_COMMAND));
+                await runPeerToPeerProcess(ptpProcess);
+                if (ptpProcess.ResponsePayloadObject.ParsedObject is not RDMPackedPidIndex packed || packed.Pid != (ushort)parameterBag.PID
+                    || packed.Entries.Length == 0 || packed.FirstItem != next)
+                    break; // a NACK (no more values) or no answer: what is left of the run is asked by itself
+                for (int k = 0; k < packed.Entries.Length; k++)
+                {
+                    long item = packed.FirstItem + k;
+                    var value = MetadataFactory.ParseDataToPayload(define, Metadata.JSON.Command.ECommandDublicate.GetResponse, packed.Entries[k]);
+                    if (value.IsUnset)
+                        continue;
+                    object index = Convert.ChangeType(item, indexType);
+                    updateParameterValuesDataTreeBranch(new ParameterDataCacheBag(parameterBag.PID, index), value);
+                    OnPackedValueRead(parameterBag.PID, index, value);
+                    read.Add(item);
+                }
+                next = packed.FirstItem + packed.Entries.Length;
+                await Task.Delay(GlobalTimers.Instance.UpdateDelayBetweenRequests);
+            }
+        }
+        return read;
+    }
+
     protected async Task<RequestResult> requestGetParameterWithPayload(ParameterBag parameterBag, MetadataJSONObjectDefine define, UID uid, SubDevice subDevice, object i = null)
     {
         if (transferSteps.Contains(MetadataFactory.PayloadParameterOf(parameterBag.ManufacturerID, parameterBag.PID)))
@@ -505,6 +559,14 @@ public abstract class AbstractRDMCache : IDisposable
                             object dataOutOfRangeMin = Convert.ChangeType(2, i.GetType());
                             bool anyAnswered = false;
                             var otherNacks = new List<string>();
+                            if (canReadPackedIndex(parameterBag.PID))
+                            {
+                                // the indices follow each other from the first: one run, it ends where the device has no more
+                                var read = await readPackedIndices(parameterBag, define, uid, subDevice, i.GetType(),
+                                    new[] { (Convert.ToInt64(i), Convert.ToInt64(comparable_dependecyValue)) });
+                                if (read.Count != 0)
+                                    return new RequestResult(0);
+                            }
                             void reportWrongNacks()
                             {
                                 if (anyAnswered && otherNacks.Count > 0)
@@ -547,10 +609,34 @@ public abstract class AbstractRDMCache : IDisposable
                         }
                         else
                         {
+                            HashSet<long> packedRead = null;
+                            if (canReadPackedIndex(parameterBag.PID))
+                            {
+                                // the indices the list names, in runs of following ones
+                                var indices = ((Array)dependecyValue).Cast<object>()
+                                    .Select(item => item.GetType().GetProperty(depBag.Key.Property).GetValue(item))
+                                    .Where(v => v is not null).ToArray();
+                                if (indices.Length != 0)
+                                {
+                                    var numbers = indices.Select(v => Convert.ToInt64(v)).Distinct().OrderBy(v => v).ToArray();
+                                    var runs = new List<(long, long)>();
+                                    long start = numbers[0], last = numbers[0];
+                                    foreach (var n in numbers.Skip(1))
+                                    {
+                                        if (n == last + 1) { last = n; continue; }
+                                        runs.Add((start, last - start + 1));
+                                        start = last = n;
+                                    }
+                                    runs.Add((start, last - start + 1));
+                                    packedRead = await readPackedIndices(parameterBag, define, uid, subDevice, indices[0].GetType(), runs);
+                                }
+                            }
                             foreach (var item in (Array)dependecyValue)
                             {
                                 var type = item.GetType();
                                 i = type.GetProperty(depBag.Key.Property).GetValue(item);
+                                if (packedRead is not null && i is not null && packedRead.Contains(Convert.ToInt64(i)))
+                                    continue;
                                 DataTreeBranch dataTreeBranch = new DataTreeBranch(new DataTree(name, 0, i));
                                 PeerToPeerProcess ptpProcess = new PeerToPeerProcess(ERDM_Command.GET_COMMAND, uid, subDevice, parameterBag, dataTreeBranch);
                                 await runPeerToPeerProcess(ptpProcess);

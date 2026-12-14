@@ -46,7 +46,10 @@ public sealed class PackedPidModule : AbstractParameterIDModule
         return list.ToArray();
     }
 
-    /// <summary>These are never packed.</summary>
+    /// <summary>
+    /// These are never packed by a generated device: the packed PIDs themselves, the queue (a GET takes a message out of it) and the
+    /// discovery. Which a remote device packs, it says in SUPPORTED_PARAMETERS_ENHANCED.
+    /// </summary>
     public static bool IsPackable(ERDM_Parameter parameter)
         => parameter != ERDM_Parameter.PACKED_PID_SUB && parameter != ERDM_Parameter.PACKED_PID_INDEX
         && parameter != ERDM_Parameter.QUEUED_MESSAGE && parameter != ERDM_Parameter.STATUS_MESSAGES
@@ -235,13 +238,14 @@ public sealed class PackedPidModule : AbstractParameterIDModule
             Parameter = parameter,
             Command = command,
             ParameterData = data ?? Array.Empty<byte>(),
+            ControllerFlags_or_MessageCounter = outer.ControllerFlags_or_MessageCounter, // e.g. UTF-8 strings for this controller
         };
 
-    private IIntegerType indexType(ERDM_Parameter parameter)
+    private IIntegerType indexType(ERDM_Parameter parameter) => indexType(ParentGeneratedDevice, parameter);
+    private static IIntegerType indexType(AbstractGeneratedRDMDevice device, ERDM_Parameter parameter)
     {
         try
         {
-            var device = ParentGeneratedDevice;
             var define = MetadataFactory.GetDefine(new ParameterBag(parameter, device.UID.ManufacturerID, device.DeviceModelID, device.SoftwareVersionID));
             if (define?.GetRequest is not Metadata.JSON.Command command || command.GetIsEmpty())
                 return null;
@@ -254,6 +258,22 @@ public sealed class PackedPidModule : AbstractParameterIDModule
         }
     }
     private bool hasIndex(ERDM_Parameter parameter) => indexType(parameter) is not null;
+
+    /// <summary>
+    /// What a generated device with this module says in SUPPORTED_PARAMETERS_ENHANCED about packing <paramref name="parameter"/>: PACKED_PID_SUB
+    /// for every packable parameter, PACKED_PID_INDEX for those with one index; each for the commands the parameter has.
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="device"/> is given: the module that lists the parameters may come before this one, which then has no device yet.
+    /// </remarks>
+    internal (bool SubGet, bool SubSet, bool IndexGet, bool IndexSet) PackedSupport(AbstractGeneratedRDMDevice device, ERDM_Parameter parameter, bool get, bool set)
+    {
+        if (!IsPackable(parameter))
+            return default;
+        bool sub = SupportedParameters.Contains(ERDM_Parameter.PACKED_PID_SUB);
+        bool index = SupportedParameters.Contains(ERDM_Parameter.PACKED_PID_INDEX) && indexType(device, parameter) is not null;
+        return (sub && get, sub && set, index && get, index && set);
+    }
 
     /// <summary>The request data of a GET of <paramref name="parameter"/> for <paramref name="index"/>: as wide as its index, none if it has none.</summary>
     private byte[] indexData(ERDM_Parameter parameter, ushort index)

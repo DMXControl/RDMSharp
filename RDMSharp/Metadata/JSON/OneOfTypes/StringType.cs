@@ -4,11 +4,36 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 namespace RDMSharp.Metadata.JSON.OneOfTypes
 {
     public class StringType : CommonPropertiesForNamed
     {
+        private static readonly AsyncLocal<bool> unicode = new AsyncLocal<bool>();
+        /// <summary>
+        /// Within the scope a string restricted to ASCII is written and read as UTF-8: the controller set the Unicode flag and the device
+        /// understands it (E1.20-2025, CONTROLLER_FLAG_SUPPORT). It holds for the code that runs in it, also after an await.
+        /// </summary>
+        public static IDisposable UnicodeScope(bool on)
+        {
+            bool before = unicode.Value;
+            unicode.Value = on;
+            return new Scope(() => unicode.Value = before);
+        }
+        private sealed class Scope : IDisposable
+        {
+            private Action restore;
+            public Scope(Action restore) => this.restore = restore;
+            public void Dispose()
+            {
+                restore?.Invoke();
+                restore = null;
+            }
+        }
+        /// <summary>Written and read in ASCII: restricted to it, and not in a <see cref="UnicodeScope(bool)"/>.</summary>
+        private bool asciiOnly => RestrictToASCII == true && !unicode.Value;
+
         [JsonPropertyName("name")]
         [JsonPropertyOrder(1)]
         [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
@@ -124,7 +149,7 @@ namespace RDMSharp.Metadata.JSON.OneOfTypes
 
         private Encoding getEncoder()
         {
-            if (RestrictToASCII == true)
+            if (asciiOnly)
                 return Encoding.ASCII;
             return Encoding.UTF8;
         }
@@ -160,8 +185,11 @@ namespace RDMSharp.Metadata.JSON.OneOfTypes
                     throw new ArithmeticException($"The given String is larger then {nameof(MaxLength)}: {MaxLength}");
 
                 Encoding encoder = null;
-                if (RestrictToASCII == true)
+                if (asciiOnly)
+                {
                     encoder = Encoding.ASCII;
+                    @string = Tools.ToAscii(@string); // accents left out (ü → u) instead of '?'
+                }
                 else
                     encoder = Encoding.UTF8;
 
@@ -200,7 +228,7 @@ namespace RDMSharp.Metadata.JSON.OneOfTypes
             int charLength = 0;
             int byteLength = 0;
             int takenBytesCount = 0;
-            if (RestrictToASCII == true)
+            if (asciiOnly)
                 parse(Encoding.ASCII);
             else
                 parse(Encoding.UTF8);

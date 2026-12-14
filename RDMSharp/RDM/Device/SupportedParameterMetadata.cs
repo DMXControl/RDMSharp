@@ -200,6 +200,16 @@ public class SupportedParameterMetadata : INotifyPropertyChanged
         UnsupportedCommandClasses |= (get ? ERDM_CommandClass.NONE : ERDM_CommandClass.GET) | (set ? ERDM_CommandClass.NONE : ERDM_CommandClass.SET);
     }
 
+    /// <summary>The device answers a GET of the parameter packed into PACKED_PID_SUB (SUPPORTED_PARAMETERS_ENHANCED, E1.20-2025).</summary>
+    public bool PackedSubGetSupported { get; private set; }
+    /// <summary>The device answers a GET of the parameter packed into PACKED_PID_INDEX (SUPPORTED_PARAMETERS_ENHANCED, E1.20-2025).</summary>
+    public bool PackedIndexGetSupported { get; private set; }
+    internal void SetPackedSupport(bool subGet, bool indexGet)
+    {
+        PackedSubGetSupported = subGet;
+        PackedIndexGetSupported = indexGet;
+    }
+
     internal void SetParameterDescription(object parameterDescription)
     {
         ParameterDescription = parameterDescription;

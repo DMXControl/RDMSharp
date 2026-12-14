@@ -117,6 +117,11 @@ public class PeerToPeerProcess : INotifyPropertyChanged
 
     private RDMMessage request = null;
     private RDMMessage response = null;
+    /// <summary>
+    /// The flags of the controller in the request (E1.20-2025): with <see cref="ERDM_ControllerFlags.Unicode"/> the strings restricted to
+    /// ASCII are written and read as UTF-8.
+    /// </summary>
+    public ERDM_ControllerFlags ControllerFlags { get; set; }
     public Func<RDMMessage, Task> BeforeSendMessage;
     public Func<RDMMessage, Task> ResponseMessage;
 
@@ -157,6 +162,8 @@ public class PeerToPeerProcess : INotifyPropertyChanged
             return;
         await SemaphoreSlim.WaitAsync();
         State = EPeerToPeerProcessState.Running;
+        // strings of the request and of the response in UTF-8 if the controller says so (the device understands it, see AbstractRDMCache)
+        using var unicodeScope = Metadata.JSON.OneOfTypes.StringType.UnicodeScope(ControllerFlags.HasFlag(ERDM_ControllerFlags.Unicode));
         try
         {
             ECommandDublicate commandRequest = ECommandDublicate.GetRequest;
@@ -176,7 +183,8 @@ public class PeerToPeerProcess : INotifyPropertyChanged
                 DestUID = UID,
                 SubDevice = SubDevice,
                 Parameter = ParameterBag.PID,
-                ParameterData = parameterData
+                ParameterData = parameterData,
+                ControllerFlags_or_MessageCounter = (byte)ControllerFlags
             };
             List<byte> bytes = new List<byte>();
             bool done = false;
@@ -256,7 +264,8 @@ public class PeerToPeerProcess : INotifyPropertyChanged
                                 DestUID = UID,
                                 SubDevice = SubDevice,
                                 Parameter = ERDM_Parameter.QUEUED_MESSAGE,
-                                ParameterData = new byte[] { 2 }
+                                ParameterData = new byte[] { 2 },
+                                ControllerFlags_or_MessageCounter = (byte)ControllerFlags
                             };
                             //Send Message on next loop
                             continue;

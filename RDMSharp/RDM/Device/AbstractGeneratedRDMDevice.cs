@@ -433,7 +433,18 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
     /// <summary>A request packed into PACKED_PID_SUB or PACKED_PID_INDEX, answered as if it came by itself.</summary>
     internal RDMMessage ProcessPackedRequest(RDMMessage rdmMessage) => processRequestMessage(rdmMessage);
 
+    /// <summary>
+    /// The request answered with the strings restricted to ASCII in UTF-8, if the controller sets the Unicode flag and the device says it
+    /// understands it (CONTROLLER_FLAG_SUPPORT, E1.20-2025); otherwise in ASCII, accents left out.
+    /// </summary>
     protected RDMMessage processRequestMessage(RDMMessage rdmMessage)
+    {
+        bool unicode = rdmMessage?.ControllerFlags?.HasFlag(ERDM_ControllerFlags.Unicode) == true
+            && _modules?.OfType<ControllerFlagSupportModule>().FirstOrDefault()?.Flags?.Unicode == true;
+        using var unicodeScope = Metadata.JSON.OneOfTypes.StringType.UnicodeScope(unicode);
+        return processRequestMessageInScope(rdmMessage);
+    }
+    private RDMMessage processRequestMessageInScope(RDMMessage rdmMessage)
     {
         RDMMessage response = null;
         try
@@ -858,6 +869,7 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
         }
         return response;
     }
+
     public sealed override IReadOnlyDictionary<ERDM_Parameter, object> GetAllParameterValues()
     {
         return base.GetAllParameterValues();

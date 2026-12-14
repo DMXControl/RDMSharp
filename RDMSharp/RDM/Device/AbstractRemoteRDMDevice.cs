@@ -512,6 +512,7 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
         {
             if (sd.Subdevice.IsRoot)
                 continue;
+            sd.RootDevice = this;
             sd.performInitialize(dict[sd.Subdevice]);
         }
     }
@@ -824,6 +825,88 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
             sensor.UpdateDescription(sd);
         sensor.UpdateValue(sensorValue);
     }
+    protected override bool canReadPackedIndex(ERDM_Parameter parameter) => deviceModel?.CanReadPacked(ERDM_Parameter.PACKED_PID_INDEX, parameter) ?? false;
+    // CONTROLLER_FLAG_SUPPORT is a parameter of the root: a sub device uses what its root says
+    protected override ERDM_ControllerFlags controllerFlags()
+        => (Subdevice.IsRoot ? deviceModel : RootDevice?.deviceModel)?.ControllerFlags ?? ERDM_ControllerFlags.None;
+    protected override void OnPackedValueRead(ERDM_Parameter parameter, object index, DataTreeBranch value)
+    {
+        if (parameter == ERDM_Parameter.SENSOR_VALUE && value.ParsedObject is RDMSensorValue sensorValue)
+            updateSensor(sensorValue);
+    }
+
+    #region PACKED_PID_SUB
+    /// <summary>The root of a sub device: it reads a parameter of all its sub devices at once (PACKED_PID_SUB, E1.20-2025).</summary>
+    internal AbstractRemoteRDMDevice RootDevice { get; private set; }
+
+    private sealed class PackedSubRound
+    {
+        public DateTime Time;
+        public readonly ConcurrentDictionary<ushort, byte[]> Entries = new();
+    }
+    /// <summary>How long the answer of one PACKED_PID_SUB is kept for the sub devices that did not ask yet.</summary>
+    private static readonly TimeSpan packedSubKeepTime = TimeSpan.FromSeconds(30);
+    private readonly ConcurrentDictionary<(ERDM_Parameter, ushort), PackedSubRound> packedSubRounds = new();
+    private readonly SemaphoreSlim packedSubSemaphore = new SemaphoreSlim(1);
+
+    /// <summary>
+    /// The parameter data of a GET of <paramref name="parameter"/> of the sub device <paramref name="subDevice"/>, read packed by this root
+    /// together with the sub devices after it; each answer is given once. <c>null</c> if it can not be read packed.
+    /// </summary>
+    internal async Task<byte[]> ReadPackedSub(ERDM_Parameter parameter, ushort subDevice, ushort index = 0)
+    {
+        if (!this.Subdevice.IsRoot || !(deviceModel?.CanReadPacked(ERDM_Parameter.PACKED_PID_SUB, parameter) ?? false))
+            return null;
+        await packedSubSemaphore.WaitAsync();
+        try
+        {
+            var key = (parameter, index);
+            if (packedSubRounds.TryGetValue(key, out var round) && DateTime.UtcNow - round.Time < packedSubKeepTime
+                && round.Entries.TryRemove(subDevice, out var kept))
+                return kept;
+
+            var packedBag = new ParameterBag(ERDM_Parameter.PACKED_PID_SUB, UID.ManufacturerID, DeviceInfo.DeviceModelId, DeviceInfo.SoftwareVersionId);
+            var request = new GetPackedPidSubRequest((ushort)parameter, index, subDevice, GetPackedPidSubRequest.ALL_SUBDEVICES);
+            var ptpProcess = new PeerToPeerProcess(ERDM_Command.GET_COMMAND, UID, SubDevice.Root, packedBag,
+                DataTreeBranch.FromObject(request, null, packedBag, ERDM_Command.GET_COMMAND));
+            await runPeerToPeerProcess(ptpProcess);
+            if (ptpProcess.ResponsePayloadObject.ParsedObject is not RDMPackedPidSub packed || packed.Pid != (ushort)parameter)
+                return null;
+            round = new PackedSubRound { Time = DateTime.UtcNow };
+            foreach (var entry in packed.Entries)
+                round.Entries[entry.SubDevice] = entry.ParameterData;
+            packedSubRounds[key] = round;
+            return round.Entries.TryRemove(subDevice, out var data) ? data : null;
+        }
+        catch (Exception e)
+        {
+            Logger?.LogError(e, $"{UID}: PACKED_PID_SUB of {parameter} failed");
+            return null;
+        }
+        finally
+        {
+            packedSubSemaphore.Release();
+        }
+    }
+
+    /// <summary>A GET without request data of a sub device, answered by its root packed into PACKED_PID_SUB. False if not.</summary>
+    private async Task<bool> tryReadPackedSub(ParameterBag parameterBag, MetadataJSONObjectDefine define)
+    {
+        if (this.Subdevice.IsRoot || RootDevice is not AbstractRemoteRDMDevice root || define?.GetResponse is null)
+            return false;
+        var data = await root.ReadPackedSub(parameterBag.PID, this.Subdevice.ID);
+        if (data is null)
+            return false;
+        var value = MetadataFactory.ParseDataToPayload(define, Metadata.JSON.Command.ECommandDublicate.GetResponse, data);
+        if (value.IsUnset)
+            return false;
+        updateParameterValuesDependeciePropertyBag(parameterBag.PID, value);
+        updateParameterValuesDataTreeBranch(new ParameterDataCacheBag(parameterBag.PID), value);
+        OnPackedValueRead(parameterBag.PID, null, value);
+        return true;
+    }
+    #endregion
+
     private bool isSubscribedSensor(byte sensor)
     {
         QueuedMessageSensorSubscribeModule module;
@@ -915,7 +998,10 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
             if (define?.GetRequest.HasValue ?? false)
             {
                 if (define.GetRequest.Value.GetIsEmpty())
-                    await requestGetParameterWithEmptyPayload(parameterBag, define, UID, Subdevice);
+                {
+                    if (!await tryReadPackedSub(parameterBag, define))
+                        await requestGetParameterWithEmptyPayload(parameterBag, define, UID, Subdevice);
+                }
                 else
                     await requestGetParameterWithPayload(parameterBag, define, UID, Subdevice, payload);
             }

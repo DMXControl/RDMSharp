@@ -145,6 +145,28 @@ public sealed class RDMDeviceModel : AbstractRDMCache, IRDMDeviceModel
     {
         return this.supportedParameters.Where(sp => sp.Value.IsSupported && !sp.Value.IsSilent && sp.Value.IsNonBlueprint && ((ushort)sp.Value.Parameter > 0x000F)).Select(sp => sp.Value).OrderBy(p => p.Parameter).ToArray().AsReadOnly();
     }
+    /// <summary>
+    /// Whether the devices of the model answer a GET of <paramref name="parameter"/> packed into <paramref name="packedParameter"/>
+    /// (PACKED_PID_SUB or PACKED_PID_INDEX): they support it and say so in SUPPORTED_PARAMETERS_ENHANCED.
+    /// </summary>
+    internal bool CanReadPacked(ERDM_Parameter packedParameter, ERDM_Parameter parameter)
+    {
+        var parameters = this.supportedParameters;
+        if (parameters is null
+            || !parameters.TryGetValue(packedParameter, out var packed) || !packed.IsSupported || packed.IsSilent
+            || !parameters.TryGetValue(parameter, out var spm))
+            return false;
+        return packedParameter == ERDM_Parameter.PACKED_PID_SUB ? spm.PackedSubGetSupported : spm.PackedIndexGetSupported;
+    }
+    protected override bool canReadPackedIndex(ERDM_Parameter parameter) => CanReadPacked(ERDM_Parameter.PACKED_PID_INDEX, parameter);
+
+    /// <summary>The flags of the controller the devices of the model understand (CONTROLLER_FLAG_SUPPORT) and RDMSharp uses: UTF-8 strings, ACK_TIMER_HI_RES.</summary>
+    internal ERDM_ControllerFlags ControllerFlags
+        => ParameterValues.TryGetValue(ERDM_Parameter.CONTROLLER_FLAG_SUPPORT, out object value) && value is RDMControllerFlagSupport support
+            ? (support.Unicode ? ERDM_ControllerFlags.Unicode : ERDM_ControllerFlags.None) | (support.HiResAckTimer ? ERDM_ControllerFlags.HiResAckTimerSupport : ERDM_ControllerFlags.None)
+            : ERDM_ControllerFlags.None;
+    protected override ERDM_ControllerFlags controllerFlags() => ControllerFlags;
+
     public IReadOnlyCollection<SupportedParameterMetadata> GetKnownNotSupportedParameters()
     {
         return this.supportedParameters.Where(sp => (!sp.Value.IsSupported || sp.Value.IsSilent) && ((ushort)sp.Value.Parameter > 0x000F)).Select(sp => sp.Value).OrderBy(p => p.Parameter).ToArray().AsReadOnly();
@@ -601,7 +623,10 @@ public sealed class RDMDeviceModel : AbstractRDMCache, IRDMDeviceModel
             // is left as it is, it is not added from here)
             foreach (var entry in enhanced)
                 if (this.supportedParameters.TryGetValue(entry.Parameter, out var spm))
+                {
                     spm.SetSupportedCommands(entry.GetSupported, entry.SetSupported);
+                    spm.SetPackedSupport(entry.PackedPidSubGetSupported, entry.PackedPidIndexGetSupported);
+                }
             return;
         }
         if (e.Parameter == ERDM_Parameter.PARAMETER_DESCRIPTION)

@@ -56,6 +56,7 @@ public sealed class SupportedParametersEnhancedModule : AbstractParameterIDModul
     private static RDMSupportedParameterEnhanced[] fromDefines(AbstractGeneratedRDMDevice device)
     {
         var entries = new List<RDMSupportedParameterEnhanced>();
+        var packed = device.Modules?.OfType<PackedPidModule>().FirstOrDefault();
         foreach (var parameter in device.Parameters.OrderBy(p => (ushort)p))
         {
             bool get = true, set = false;
@@ -71,7 +72,13 @@ public sealed class SupportedParametersEnhancedModule : AbstractParameterIDModul
             {
                 // no define: listed with GET
             }
-            entries.Add(new RDMSupportedParameterEnhanced(parameter, get, set));
+            if (packed is null)
+                entries.Add(new RDMSupportedParameterEnhanced(parameter, get, set));
+            else
+            {
+                var (subGet, subSet, indexGet, indexSet) = packed.PackedSupport(device, parameter, get, set);
+                entries.Add(new RDMSupportedParameterEnhanced((ushort)parameter, get, set, subGet, subSet, indexGet, indexSet));
+            }
         }
         return entries.ToArray();
     }
