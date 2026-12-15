@@ -575,8 +575,9 @@ public abstract class AbstractRDMCache : IDisposable
                             }
                             while (comparable_dependecyValue.CompareTo(count) > 0)
                             {
+                                // a value out of range is not asked; without counting on, continue would ask forever
                                 if (!intType.IsInRange(i))
-                                    continue;
+                                    break;
 
                                 if (((IComparable)max).CompareTo(i) == -1)
                                     return new RequestResult(0);
@@ -603,6 +604,8 @@ public abstract class AbstractRDMCache : IDisposable
                                     updateParameterValuesDataTreeBranch(new ParameterDataCacheBag(ptpProcess.ParameterBag.PID, i), ptpProcess.ResponsePayloadObject);
 
                                 i = intType.IncrementJumpRange(i);
+                                if (i is null)
+                                    break; // no index after the last range
                                 count = intType.Increment(count);
                             }
                             reportWrongNacks();

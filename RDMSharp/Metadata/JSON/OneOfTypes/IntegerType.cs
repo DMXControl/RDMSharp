@@ -444,12 +444,16 @@ public class IntegerType<T> : CommonPropertiesForNamed, IIntegerType
     public object IncrementJumpRange(object number)
     {
         object incremented = Increment(number);
+        // past the maximum of the type the value starts over at its minimum: there is no next value
+        if (((IComparable)incremented).CompareTo(number) <= 0)
+            return null;
         if (IsInRange(incremented))
             return incremented;
 
-        if (Ranges != null)
-            return Ranges.Where(r => r.IsBelow((T)incremented)).Min(r => r.Minimum);
-
-        return false;
+        // the first value of the next range; none after the last range
+        var next = Ranges?.Where(r => r.IsBelow((T)incremented)).ToArray();
+        if (next is null || next.Length == 0)
+            return null;
+        return next.Min(r => r.Minimum);
     }
 }

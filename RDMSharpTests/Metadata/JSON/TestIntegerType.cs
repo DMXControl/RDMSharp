@@ -428,5 +428,26 @@ namespace RDMSharpTests.Metadata.JSON
 
             Assert.Throws(typeof(ArithmeticException), () => data = integerType.ParsePayloadToData(new DataTree("Different Name", dataTree.Index, dataTree.Value)).SelectMany(en => en).ToArray(), message!);
         }
+
+        [Test]
+        public void IncrementJumpRangeJumpsToTheNextRangeAndEndsAfterTheLast()
+        {
+            var ranges = new[] { new Range<byte>(1, 4), new Range<byte>(8, 10) };
+            var integerType = new IntegerType<byte>("NAME", "DISPLAY_NAME", "NOTES", null, EIntegerType.UInt8, null, null, ranges, null, null, null);
+
+            Assert.That(integerType.IncrementJumpRange((byte)2), Is.EqualTo((byte)3));
+            Assert.That(integerType.IncrementJumpRange((byte)4), Is.EqualTo((byte)8), "over the gap to the next range");
+            Assert.That(integerType.IncrementJumpRange((byte)9), Is.EqualTo((byte)10));
+            Assert.That(integerType.IncrementJumpRange((byte)10), Is.Null, "no value after the last range");
+        }
+
+        [Test]
+        public void IncrementJumpRangeEndsAtTheMaximumOfTheType()
+        {
+            var integerType = new IntegerType<byte>("NAME", "DISPLAY_NAME", "NOTES", null, EIntegerType.UInt8, null, null, null, null, null, null);
+
+            Assert.That(integerType.IncrementJumpRange((byte)7), Is.EqualTo((byte)8));
+            Assert.That(integerType.IncrementJumpRange(byte.MaxValue), Is.Null, "it does not start over at 0");
+        }
     }
 }
