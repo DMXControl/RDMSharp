@@ -39,7 +39,7 @@ namespace RDMSharpTests.Metadata.JSON
             {
                 PDL pdl = stringType.GetDataLength();
                 Assert.That(pdl.Value, Is.Null);
-                Assert.That(pdl.MinLength, Is.EqualTo(0));
+                Assert.That(pdl.MinLength, Is.Zero);
                 Assert.That(pdl.MaxLength, Is.EqualTo(PDL.MAX_LENGTH));
             });
 
@@ -57,7 +57,7 @@ namespace RDMSharpTests.Metadata.JSON
             {
                 PDL pdl = stringType.GetDataLength();
                 Assert.That(pdl.Value, Is.Null);
-                Assert.That(pdl.MinLength, Is.EqualTo(0));
+                Assert.That(pdl.MinLength, Is.Zero);
                 Assert.That(pdl.MaxLength, Is.EqualTo(34));
             });
 
@@ -73,11 +73,11 @@ namespace RDMSharpTests.Metadata.JSON
             byte[] data = stringType.ParsePayloadToData(dataTree).SelectMany(en => en).ToArray();
             Assert.That(data, Is.EqualTo(new byte[] { 113, 119, 101, 114, 116 }));
             DataTree reverseDataTree = stringType.ParseDataToPayload(ref data);
-            Assert.Multiple(() =>
+            using (Assert.EnterMultipleScope())
             {
                 Assert.That(data, Has.Length.Zero);
                 Assert.That(reverseDataTree, Is.EqualTo(dataTree));
-            });
+            }
         }
         [Test]
         public void TestParseFixedLengthInBytesUTF8()
@@ -89,11 +89,88 @@ namespace RDMSharpTests.Metadata.JSON
             byte[] data = stringType.ParsePayloadToData(dataTree).SelectMany(en => en).ToArray();
             Assert.That(data, Is.EqualTo(new byte[] { 195, 132, 195, 156, 195, 150, 195, 159 }));
             DataTree reverseDataTree = stringType.ParseDataToPayload(ref data);
-            Assert.Multiple(() =>
+            using (Assert.EnterMultipleScope())
             {
                 Assert.That(data, Has.Length.Zero);
                 Assert.That(reverseDataTree, Is.EqualTo(dataTree));
-            });
+            }
+        }
+        [Test]
+        public void TestParseFixedSizeNullPadded()
+        {
+            Console.OutputEncoding = Encoding.UTF8;
+            // e.g. E1.33 Scope: fixed 63 octets, null terminated and padded
+            var stringType = new StringType("NAME", "DISPLAY_NAME", "NOTES", null, "string", null, null, null, 7, minBytes: 8, maxBytes: 8, null);
+            DataTree dataTree = new DataTree("NAME", 0, "Äb");
+            byte[] data = stringType.ParsePayloadToData(dataTree).SelectMany(en => en).ToArray();
+            Assert.That(data, Is.EqualTo(new byte[] { 195, 132, 98, 0, 0, 0, 0, 0 }));
+
+            // followed by further fields: the whole padding has to be consumed
+            data = data.Concat(new byte[] { 0x11, 0x22 }).ToArray();
+            DataTree reverseDataTree = stringType.ParseDataToPayload(ref data);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(data, Is.EqualTo(new byte[] { 0x11, 0x22 }));
+                Assert.That(reverseDataTree, Is.EqualTo(dataTree));
+                Assert.That(reverseDataTree.Issues, Is.Null);
+            }
+
+            // empty string is only padding
+            dataTree = new DataTree("NAME", 0, string.Empty);
+            data = stringType.ParsePayloadToData(dataTree).SelectMany(en => en).ToArray();
+            Assert.That(data, Is.EqualTo(new byte[8]));
+            reverseDataTree = stringType.ParseDataToPayload(ref data);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(data, Has.Length.Zero);
+                Assert.That(reverseDataTree, Is.EqualTo(dataTree));
+            }
+
+            // characters after the Null-Terminator inside the field
+            data = new byte[] { 65, 0, 66, 0, 0, 0, 0, 0, 0x11 };
+            reverseDataTree = stringType.ParseDataToPayload(ref data);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(data, Is.EqualTo(new byte[] { 0x11 }));
+                Assert.That(reverseDataTree.Value, Is.EqualTo("A"));
+                Assert.That(reverseDataTree.Issues, Is.Not.Null);
+            }
+
+            // too short data
+            data = new byte[] { 65, 66, 0 };
+            reverseDataTree = stringType.ParseDataToPayload(ref data);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(data, Has.Length.Zero);
+                Assert.That(reverseDataTree.Value, Is.EqualTo("AB"));
+                Assert.That(reverseDataTree.Issues, Is.Not.Null);
+            }
+        }
+        [Test]
+        public void TestParseFixedSizeWithoutNullTerminator()
+        {
+            // E1.33 Scope: 63 octets, at least one null required => maxLength 62 in the define
+            var stringType = new StringType("scope", null, null, null, "string", null, null, null, 62, minBytes: 63, maxBytes: 63, null);
+            byte[] data = Enumerable.Repeat((byte)'a', 63).Concat(new byte[] { 0x11 }).ToArray();
+            var dataTree = stringType.ParseDataToPayload(ref data);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(data, Is.EqualTo(new byte[] { 0x11 }));
+                Assert.That(dataTree.Value, Is.EqualTo(new string('a', 63)));
+                Assert.That(dataTree.Issues, Is.Not.Null);
+                Assert.That(dataTree.Issues!.Select(i => i.ToString()), Has.Some.Contains(nameof(StringType.MaxLength)));
+            }
+
+            // FTC_FILELIST suffix: 6 octets, no null required => filled completely is valid
+            stringType = new StringType("file_suffix", null, null, null, "string", null, null, null, 6, minBytes: 6, maxBytes: 6, null);
+            data = Encoding.ASCII.GetBytes("abcdef");
+            dataTree = stringType.ParseDataToPayload(ref data);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(data, Has.Length.Zero);
+                Assert.That(dataTree.Value, Is.EqualTo("abcdef"));
+                Assert.That(dataTree.Issues, Is.Null);
+            }
         }
         [Test]
         public void TestParseRangedLengthUTF8()
@@ -105,11 +182,11 @@ namespace RDMSharpTests.Metadata.JSON
             byte[] data = stringType.ParsePayloadToData(dataTree).SelectMany(en => en).ToArray();
             Assert.That(data, Is.EqualTo(new byte[] { 195, 132, 195, 156, 195, 150, 195, 159 }));
             DataTree reverseDataTree = stringType.ParseDataToPayload(ref data);
-            Assert.Multiple(() =>
+            using (Assert.EnterMultipleScope())
             {
                 Assert.That(data, Has.Length.Zero);
                 Assert.That(reverseDataTree, Is.EqualTo(dataTree));
-            });
+            }
         }
         [Test]
         public void TestParseRangedLengthUTF8Mixed()
@@ -121,11 +198,11 @@ namespace RDMSharpTests.Metadata.JSON
             byte[] data = stringType.ParsePayloadToData(dataTree).SelectMany(en => en).ToArray();
             Assert.That(data, Is.EqualTo(new byte[] { 195, 132, 85, 195, 150, 83 }));
             DataTree reverseDataTree = stringType.ParseDataToPayload(ref data);
-            Assert.Multiple(() =>
+            using (Assert.EnterMultipleScope())
             {
                 Assert.That(data, Has.Length.Zero);
                 Assert.That(reverseDataTree, Is.EqualTo(dataTree));
-            });
+            }
         }
 
         [Test]

@@ -107,7 +107,20 @@ namespace RDMSharp.Metadata.JSON.OneOfTypes
 
                 data[bit.Index] = value;
             }
-            return Tools.EncaseData(Tools.ValueToData(data));
+            return Tools.EncaseData(toBigEndian(Tools.ValueToData(data)));
+        }
+
+        /// <summary>
+        /// The Bit-Index is the bit position within the big-endian (network byte order) integer value,
+        /// so Index 0 is the mask 0x01 of the LAST byte on the wire (e.g. mask 0x0001 of a 16 bit field).
+        /// <see cref="Tools.DataToBoolArray"/> and <see cref="Tools.ValueToData(bool[])"/> count Index 0 as bit 0 of the FIRST byte,
+        /// therefore the byte order is reversed here. For 8 bit fields both conventions are identical.
+        /// </summary>
+        private static byte[] toBigEndian(byte[] littleEndianData)
+        {
+            byte[] result = (byte[])littleEndianData.Clone();
+            Array.Reverse(result);
+            return result;
         }
         public override DataTree ParseDataToPayload(ref byte[] data)
         {
@@ -121,7 +134,9 @@ namespace RDMSharp.Metadata.JSON.OneOfTypes
                 Array.Copy(data, cloneData, data.Length);
                 data = cloneData;
             }
-            bool[] bools = Tools.DataToBoolArray(ref data, Size);
+            byte[] fieldData = toBigEndian(data.Take(byteCount).ToArray());
+            bool[] bools = Tools.DataToBoolArray(ref fieldData, Size);
+            data = data.Skip(byteCount).ToArray();
             for (uint i = 0; i < Bits.Length; i++)
             {
                 BitType bitType = Bits[i];
