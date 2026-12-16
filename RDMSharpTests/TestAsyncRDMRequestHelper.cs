@@ -116,6 +116,47 @@ public class TestAsyncRDMRequestHelper
         await Task.WhenAll(tasks);
     }
 
+    [Test, CancelAfter(5000)]
+    public async Task TestNoAnswerEndsTheRequestAsTimeout()
+    {
+        var request = new RDMMessage()
+        {
+            SourceUID = new UID(3, 56),
+            DestUID = new UID(55, 90),
+            TransactionCounter = 7,
+            SubDevice = SubDevice.Root,
+            Parameter = ERDM_Parameter.METADATA_JSON,
+            Command = ERDM_Command.GET_COMMAND
+        };
+        var task = asyncRDMRequestHelper!.RequestMessage(request, false);
+        await Task.Delay(50);
+
+        bool ended = asyncRDMRequestHelper.NoAnswer(request);
+        var result = await task;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ended, Is.True);
+            Assert.That(result.Timeout, Is.True);
+            Assert.That(result.Response, Is.Null);
+        }
+    }
+
+    [Test]
+    public void TestNoAnswerWithoutOpenRequestIsIgnored()
+    {
+        var request = new RDMMessage()
+        {
+            SourceUID = new UID(3, 56),
+            DestUID = new UID(55, 90),
+            TransactionCounter = 8,
+            SubDevice = SubDevice.Root,
+            Parameter = ERDM_Parameter.METADATA_JSON,
+            Command = ERDM_Command.GET_COMMAND
+        };
+        Assert.That(asyncRDMRequestHelper!.NoAnswer(request), Is.False);
+    }
+
     #region
     private async Task testPackage(UID sourceUID, UID destUID, byte transactionCounter, SubDevice subDevice, ERDM_Parameter parameter, ERDM_Command command, byte[] parameterData, int responseDelay = 100)
     {

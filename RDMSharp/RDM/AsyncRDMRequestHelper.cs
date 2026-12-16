@@ -120,6 +120,28 @@ public class AsyncRDMRequestHelper : IDisposable
     }
 
 
+    /// <summary>
+    /// The transport knows that <paramref name="request"/> gets no answer (e.g. a gateway sent it back because the device was silent):
+    /// the open request ends as timed out now, not after <see cref="GlobalTimers.RequestTimeout"/>.
+    /// </summary>
+    /// <returns><c>true</c> when an open request was ended.</returns>
+    public bool NoAnswer(RDMMessage request)
+    {
+        if (this.IsDisposing || this.IsDisposed)
+            return false;
+        var open = buffer.Values.FirstOrDefault(b => b.Response == null
+            && b.Request.Command == request.Command
+            && b.Request.Parameter == request.Parameter
+            && b.Request.TransactionCounter == request.TransactionCounter
+            && b.Request.SubDevice == request.SubDevice
+            && b.Request.SourceUID == request.SourceUID
+            && b.Request.DestUID == request.DestUID);
+        if (open == null)
+            return false;
+        open.SetNoAnswer();
+        return true;
+    }
+
     public async Task<RequestResult> RequestMessage(RDMMessage request, bool setTransactionCounter = true)
     {
         try
@@ -155,6 +177,12 @@ public class AsyncRDMRequestHelper : IDisposable
                 response = bag?.Response;
                 if (response != null)
                     break;
+                if (bag != null && bag.NoAnswer)
+                {
+                    buffer.TryRemove(key, out _);
+                    Logger?.LogTrace($"No Answer Request: {request?.ToString()} ElapsedTime: {bag.ElapsedTime}");
+                    return new RequestResult(request, timeout: true);
+                }
                 if (request.Command != ERDM_Command.DISCOVERY_COMMAND)
                     await Task.Delay(5, _cts.Token);
                 else
@@ -230,6 +258,8 @@ public class AsyncRDMRequestHelper : IDisposable
 
         public RDMMessage Response { get; private set; }
         public DateTime? ResponseTimestamp { get; private set; }
+        public volatile bool NoAnswer;
+        public void SetNoAnswer() => NoAnswer = true;
 
         private TimeSpan? elapsedTime;
         public TimeSpan ElapsedTime

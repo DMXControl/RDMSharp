@@ -134,6 +134,24 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
         }
     }
 
+    /// <summary>
+    /// How long a device may be silent before it is lost (<see cref="Present"/>). A device behind a slow link (e.g. a wireless gateway)
+    /// can take more than the global time to answer when many devices are asked at once.
+    /// </summary>
+    protected virtual TimeSpan PresentLostTime => TimeSpan.FromMilliseconds(GlobalTimers.Instance.PresentLostTime);
+
+    /// <summary>
+    /// The device is asked whether it is still there when it was silent for this part of <see cref="PresentLostTime"/> (0 to 1). A
+    /// request that waits in a long queue (a slow gateway with many devices) needs more time than the rest of the global time gives.
+    /// </summary>
+    protected virtual double PresentProbeFraction => 0.9;
+
+    /// <summary>
+    /// How much longer than the global times the device is asked again (queued messages, parameters); 1 or less: as set. A link that
+    /// carries few requests (a wireless gateway with many devices) is not asked again and again by every device.
+    /// </summary>
+    protected virtual double UpdateTimeFactor => 1;
+
     private DateTime lastSeen;
     public DateTime LastSeen
     {
@@ -343,14 +361,14 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
     {
         try // async void: an escaping exception would terminate the host application
         {
-            bool result = DateTime.UtcNow - lastSeen < TimeSpan.FromMilliseconds(GlobalTimers.Instance.PresentLostTime);
+            bool result = DateTime.UtcNow - lastSeen < PresentLostTime;
 
             if (!result)
             {
 
                 _ = updateParameters();
                 await Task.Delay(1000);
-                result = DateTime.UtcNow - lastSeen < TimeSpan.FromMilliseconds(GlobalTimers.Instance.PresentLostTime);
+                result = DateTime.UtcNow - lastSeen < PresentLostTime;
             }
 
             if (result && lostOnce)
@@ -1065,11 +1083,13 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
                 // a sensor whose value comes by queued messages (QUEUED_MESSAGE_SENSOR_SUBSCRIBE) is polled only as a fallback
                 if (bag.Parameter == ERDM_Parameter.SENSOR_VALUE && bag.Index is byte sensor && isSubscribedSensor(sensor))
                     updateTime = TimeSpan.FromMilliseconds(Math.Max(updateTime.TotalMilliseconds, GlobalTimers.Instance.SubscribedSensorUpdateTime));
+                if (UpdateTimeFactor > 1)
+                    updateTime = TimeSpan.FromMilliseconds(updateTime.TotalMilliseconds * UpdateTimeFactor);
 
                 if (loopDetectionCache.Any(b => b.Parameter == bag.Parameter && b.Index == bag.Index))
                     return;
 
-                bool performRequestToDetectIsStillConnected = ((DateTime.UtcNow - this.lastSeen).TotalMilliseconds / (double)GlobalTimers.Instance.PresentLostTime) >= 0.9;
+                bool performRequestToDetectIsStillConnected = ((DateTime.UtcNow - this.lastSeen).TotalMilliseconds / PresentLostTime.TotalMilliseconds) >= PresentProbeFraction;
 
                 if (!performRequestToDetectIsStillConnected)
                     if (DateTime.UtcNow - bag.Timestamp < updateTime)
@@ -1127,7 +1147,7 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
         var supportedParameters = this.deviceModel?.GetSupportedNonBlueprintParameters();
         if (supportedParameters?.FirstOrDefault(spm => spm.Parameter == ERDM_Parameter.QUEUED_MESSAGE)?.IsSupported ?? false)
         {
-            if (DateTime.UtcNow - lastSendQueuedMessage < TimeSpan.FromMilliseconds(GlobalTimers.Instance.QueuedUpdateTime))
+            if (DateTime.UtcNow - lastSendQueuedMessage < TimeSpan.FromMilliseconds(GlobalTimers.Instance.QueuedUpdateTime * Math.Max(1, UpdateTimeFactor)))
                 return;
             ParameterBag parameterBag = new ParameterBag(ERDM_Parameter.QUEUED_MESSAGE, this.DeviceModel.ManufacturerID, DeviceInfo.DeviceModelId, DeviceInfo.SoftwareVersionId);
             var define = MetadataFactory.GetDefine(parameterBag);
