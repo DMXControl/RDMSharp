@@ -11,6 +11,7 @@ public class TestRDMDiscovery
     private readonly List<MockGeneratedDevice1> mockDevices = new List<MockGeneratedDevice1>();
     private MockDiscoveryTool? mockDiscoveryTool;
     private List<UID>? expected;
+    private int discoveryTimeout;
 
     [OneTimeSetUp]
     public async Task OneTimeSetup()
@@ -25,12 +26,16 @@ public class TestRDMDiscovery
             Assert.Ignore("This test is not supported on GitHub Actions due to the long execution time.");
 
         GlobalTestSetup.ImitateRealConditions = true;
+        // the simulated line answers while the request is sent: the silence of a branch without devices needs no waiting
+        discoveryTimeout = GlobalTimers.Instance.DiscoveryTimeout;
+        GlobalTimers.Instance.DiscoveryTimeout = 0;
         mockDiscoveryTool = new MockDiscoveryTool();
     }
     [TearDown]
     public void Teardown()
     {
         GlobalTestSetup.ImitateRealConditions = false;
+        GlobalTimers.Instance.DiscoveryTimeout = discoveryTimeout;
         foreach (IDisposable m in mockDevices)
             m.Dispose();
 

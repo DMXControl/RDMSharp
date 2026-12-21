@@ -47,7 +47,8 @@ public class TestAsyncRDMRequestHelper
     [Test, DependsOnTest(nameof(TestSimpleBackAndForth)), CancelAfter(10000)]
     public async Task TestDelayedResponse()
     {
-        await testPackage(new UID(3, 56), new UID(55, 90), 1, SubDevice.Root, ERDM_Parameter.DMX_START_ADDRESS, ERDM_Command.GET_COMMAND, new byte[] { 0x00, 0x01 }, 8000);
+        // answered after the request was sent again twice (every 1.5 s), well before the timeout (10 s)
+        await testPackage(new UID(3, 56), new UID(55, 90), 1, SubDevice.Root, ERDM_Parameter.DMX_START_ADDRESS, ERDM_Command.GET_COMMAND, new byte[] { 0x00, 0x01 }, 3500);
     }
 
     [Test, DependsOnTest(nameof(TestDelayedResponse))]
