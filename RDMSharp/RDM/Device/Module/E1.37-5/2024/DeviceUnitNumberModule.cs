@@ -6,7 +6,7 @@ namespace RDMSharp.RDM.Device.Module;
 /// DEVICE_UNIT_NUMBER (E1.37-5 4.15): a 32-bit unit number stored in the device to identify it in the rig.
 /// Valid unit numbers are 0x00000001 - 0xFFFFFFFF, 0x00000000 means "un-set".
 /// </summary>
-public sealed class DeviceUnitNumberModule : AbstractSimpleNumericParameterIDModule<uint>, IDeviceUnitNumberModule
+public sealed class DeviceUnitNumberModule : AbstractSimpleNumericParameterIDModule<uint>, IDeviceUnitNumberModule, IFixtureIdModule
 {
     private const string _moduleName = "DeviceUnitNumber";
     private const string _moduleDisplayName = "Device Unit Number";
@@ -46,7 +46,26 @@ public sealed class DeviceUnitNumberModule : AbstractSimpleNumericParameterIDMod
     {
         base.OnPropertyChanged(propertyName);
         if (string.Equals(nameof(Value), propertyName))
+        {
             OnPropertyChanged(nameof(DeviceUnitNumber));
+            OnPropertyChanged(nameof(IFixtureIdModule.FixtureId));
+        }
+    }
+
+    // the unit number is the fixture ID of a device without a parameter of its manufacturer for it
+    uint? IFixtureIdModule.FixtureId => DeviceUnitNumber;
+    uint IFixtureIdModule.MinFixtureId => uint.MinValue;
+    uint IFixtureIdModule.MaxFixtureId => uint.MaxValue;
+    uint? IFixtureIdModule.UnassignedFixtureId => Unset;
+    bool IFixtureIdModule.IsFallback => true;
+    async Task<bool> IFixtureIdModule.SetFixtureId(uint fixtureId)
+    {
+        if (ParentRemoteDevice is null)
+        {
+            DeviceUnitNumber = fixtureId;
+            return true;
+        }
+        return await SetDeviceUnitNumber(fixtureId);
     }
 
     public async Task<bool> SetDeviceUnitNumber(uint deviceUnitNumber)
