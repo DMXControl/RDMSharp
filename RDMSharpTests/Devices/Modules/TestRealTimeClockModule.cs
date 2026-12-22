@@ -162,10 +162,10 @@ public class TestRealTimeClockModule
     [Test]
     public void TestDisposingTheDeviceReleasesTheModule()
     {
-        // the module subscribes to the global timers: without dispose it stays alive and keeps updating a device that is gone
+        // a generated clock is worked out when it is asked for, it does not listen to the global timers at all
         Assert.That(generated, Is.Not.Null);
         var module = generated.Modules.OfType<RealTimeClockModule>().Single();
-        Assert.That(timerSubscribers("presentUpdateTimerElapsed"), Does.Contain(module), "precondition");
+        Assert.That(timerSubscribers("presentUpdateTimerElapsed"), Does.Not.Contain(module), "no value every 500 ms");
 
         generated.Dispose();
         using (Assert.EnterMultipleScope())

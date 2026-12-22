@@ -43,6 +43,31 @@ public class GenericNumericModule<T> : AbstractSimpleNumericParameterIDModule<T>
         Unit = field.Units;
         Labels = (field.Labels ?? Array.Empty<LabeledIntegerType>()).Select(l => new KeyValuePair<long, string>(l.Value, l.DisplayName ?? l.Name)).ToList().AsReadOnly();
         RestrictToLabeled = field.RestrictToLabeled ?? false;
+        prefixMultiplyer = field.PrefixMultiplyer;
+    }
+
+    private readonly double prefixMultiplyer;
+
+    /// <summary>
+    /// A define with a prefix makes the device store the scaled value (e.g. 12.3 for the raw 123 with a prefix of 10^-1). The module
+    /// shows the raw value of the device, the prefix is given by the define, so the scaled value is turned back into the raw one.
+    /// </summary>
+    protected override bool TryConvertStoredValue(object stored, out T value)
+    {
+        // with a prefix the device always stores the scaled value
+        if (prefixMultiplyer != 1 && prefixMultiplyer != 0 && stored is double or float or decimal or long or ulong)
+        {
+            try
+            {
+                double raw = Math.Round(Convert.ToDouble(stored, System.Globalization.CultureInfo.InvariantCulture) / prefixMultiplyer);
+                value = (T)Convert.ChangeType(raw, typeof(T), System.Globalization.CultureInfo.InvariantCulture);
+                return true;
+            }
+            catch (Exception e) when (e is OverflowException or InvalidCastException or FormatException)
+            {
+            }
+        }
+        return base.TryConvertStoredValue(stored, out value);
     }
 
     public Task<bool> SetValueAsync(T value) => SetValue(value);

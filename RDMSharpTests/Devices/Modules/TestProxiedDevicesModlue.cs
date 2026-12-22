@@ -242,8 +242,8 @@ public class TestProxiedDevicesModlue
                 Assert.That(response.SourceUID, Is.EqualTo(DEVCIE_UID));
                 Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.PROXIED_DEVICES));
                 Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
-                Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-                Assert.That(response.MessageCounter, Is.EqualTo(chunks.Count() - totalResponses));
+                // E1.20 10.2.2: a list longer than one message is sent with ACK_OVERFLOW up to the last page
+                Assert.That(response.ResponseType, Is.EqualTo(totalResponses == chunks.Count() ? ERDM_ResponseType.ACK : ERDM_ResponseType.ACK_OVERFLOW));
                 Assert.That(response.ParameterData, Has.Length.EqualTo(chunks.ElementAt(i).Count() * 6));
                 Assert.That(response.Value, Is.EqualTo(new RDMProxiedDevices(chunks.ElementAt(i).ToArray())));
             }

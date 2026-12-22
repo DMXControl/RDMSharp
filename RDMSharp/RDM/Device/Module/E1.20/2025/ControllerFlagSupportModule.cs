@@ -18,7 +18,7 @@ public sealed class ControllerFlagSupportModule : AbstractParameterIDModule
 
     /// <summary>The flags the device understands, <c>null</c> until read.</summary>
     public RDMControllerFlagSupport Flags
-        => ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.CONTROLLER_FLAG_SUPPORT, out object value) == true ? value as RDMControllerFlagSupport : null;
+        => ParentDevice?.TryGetParameterValue(ERDM_Parameter.CONTROLLER_FLAG_SUPPORT, out object value) == true ? value as RDMControllerFlagSupport : null;
 
     public ControllerFlagSupportModule(bool unicode, bool hiResAckTimer) : base(
         _moduleName,

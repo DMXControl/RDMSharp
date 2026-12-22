@@ -16,7 +16,19 @@ public enum EPayloadValidation
     /// <summary>The length does not fit the define: too short, too long, incomplete list item or text too long (NACK FORMAT_ERROR).</summary>
     LengthMismatch,
     /// <summary>A boolean is not 0x00 or 0x01 (NACK DATA_OUT_OF_RANGE).</summary>
-    InvalidBoolean
+    InvalidBoolean,
+    /// <summary>
+    /// A number is outside the ranges of its define or not one of its labels where the define allows only those (NACK DATA_OUT_OF_RANGE).
+    /// Only reported by <see cref="MetadataFactory.ValidatePayloadValues"/>.
+    /// </summary>
+    OutOfRange
+}
+
+/// <summary>A field that can tell whether the raw value in the Parameter Data is one its define allows.</summary>
+internal interface IRawValueCheck
+{
+    /// <summary>Whether the raw value of the field at <paramref name="position"/> is allowed (ranges, restrictToLabeled).</summary>
+    bool IsRawValueAllowed(byte[] data, int position, out string reason);
 }
 
 public static partial class MetadataFactory
@@ -87,6 +99,17 @@ public static partial class MetadataFactory
     /// </summary>
     /// <param name="reason">Why the Parameter Data does not fit, <c>null</c> if it is valid</param>
     public static EPayloadValidation ValidatePayload(MetadataJSONObjectDefine define, Command.ECommandDublicate commandType, byte[] data, out string reason)
+        => validatePayload(define, commandType, data, false, out reason);
+
+    /// <summary>
+    /// As <see cref="ValidatePayload"/>, and the numbers of the request also have to fit the define: inside its ranges, and one of its
+    /// labels where it allows only those (restrictToLabeled). Meant for requests a device receives (e.g. a SET of DMX_START_ADDRESS 0 or 513
+    /// is <see cref="EPayloadValidation.OutOfRange"/>); answers of devices are not checked this way, a device may report other values.
+    /// </summary>
+    public static EPayloadValidation ValidatePayloadValues(MetadataJSONObjectDefine define, Command.ECommandDublicate commandType, byte[] data, out string reason)
+        => validatePayload(define, commandType, data, true, out reason);
+
+    private static EPayloadValidation validatePayload(MetadataJSONObjectDefine define, Command.ECommandDublicate commandType, byte[] data, bool checkValues, out string reason)
     {
         reason = null;
         data ??= Array.Empty<byte>();
@@ -122,7 +145,7 @@ public static partial class MetadataFactory
         try
         {
             int position = 0;
-            var result = validateFields(fields.Select(resolve).ToArray(), data, ref position, true, ref reason);
+            var result = validateFields(fields.Select(resolve).ToArray(), data, ref position, true, checkValues, ref reason);
             if (result != EPayloadValidation.Valid)
                 return result;
         }
@@ -143,7 +166,7 @@ public static partial class MetadataFactory
     }
 
     /// <param name="mayTakeRest">The last field may be a variable field that takes the rest of the data (only at the end of the Parameter Data).</param>
-    private static EPayloadValidation validateFields(CommonPropertiesForNamed[] fields, byte[] data, ref int position, bool mayTakeRest, ref string reason)
+    private static EPayloadValidation validateFields(CommonPropertiesForNamed[] fields, byte[] data, ref int position, bool mayTakeRest, bool checkValues, ref string reason)
     {
         for (int i = 0; i < fields.Length; i++)
         {
@@ -168,7 +191,7 @@ public static partial class MetadataFactory
 
                 case CompoundType compound:
                     {
-                        var result = validateFields(compound.Subtypes.Select(resolve).ToArray(), data, ref position, takesRest, ref reason);
+                        var result = validateFields(compound.Subtypes.Select(resolve).ToArray(), data, ref position, takesRest, checkValues, ref reason);
                         if (result != EPayloadValidation.Valid)
                             return result;
                         break;
@@ -183,7 +206,7 @@ public static partial class MetadataFactory
                         // the number of items is limited by the PDL of the list (min/max items x size of an item), checked before
                         while (position < data.Length)
                         {
-                            var result = validateFields(itemFields, data, ref position, false, ref reason);
+                            var result = validateFields(itemFields, data, ref position, false, checkValues, ref reason);
                             if (result != EPayloadValidation.Valid)
                                 return result;
                         }
@@ -200,6 +223,11 @@ public static partial class MetadataFactory
                             {
                                 reason = $"PDL {data.Length}, {field.Name} needs {fixedSize} bytes, but only {data.Length - position} are left";
                                 return EPayloadValidation.LengthMismatch;
+                            }
+                            if (checkValues && field is IRawValueCheck check && !check.IsRawValueAllowed(data, position, out string valueReason))
+                            {
+                                reason = valueReason;
+                                return EPayloadValidation.OutOfRange;
                             }
                             position += (int)fixedSize.Value;
                             break;

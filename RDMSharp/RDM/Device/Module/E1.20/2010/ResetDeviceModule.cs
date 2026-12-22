@@ -34,11 +34,17 @@ public sealed class ResetDeviceModule : AbstractParameterIDModule
         _moduleName,
         _moduleParameter)
     {
+        // the device does not tell which reset types it knows: the two of the standard (E1.20 10.11.2)
+        SupportedResetTypes = new List<ERDM_ResetType>()
+        {
+            ERDM_ResetType.Warm,
+            ERDM_ResetType.Cold
+        }.AsReadOnly();
     }
 
     public override bool IsHandlingParameter(ERDM_Parameter parameter, ERDM_Command command)
     {
-        if (parameter == ERDM_Parameter.RESET_DEVICE && command == ERDM_Command.SET_COMMAND)
+        if (ParentGeneratedDevice is not null && parameter == ERDM_Parameter.RESET_DEVICE && command == ERDM_Command.SET_COMMAND)
             return true;
 
         return base.IsHandlingParameter(parameter, command);
@@ -75,7 +81,17 @@ public sealed class ResetDeviceModule : AbstractParameterIDModule
                     if (message.SourceUID.Equals(new UID(0xeeee, 0xf0f0f0f0)))
                         throw new System.Exception("Simulated hardware fault for testing purposes.");
 #endif
-                    _ = this.SetReset(resetType);
+                    // E1.20 10.11.2: a reset also clears the discovery mute flag; the device does it the way a DISC_UN_MUTE of
+                    // the same controller does (sent to all, so there is no answer)
+                    ParentGeneratedDevice.ProcessPackedRequest(new RDMMessage()
+                    {
+                        Command = ERDM_Command.DISCOVERY_COMMAND,
+                        Parameter = ERDM_Parameter.DISC_UN_MUTE,
+                        SourceUID = message.SourceUID,
+                        DestUID = UID.Broadcast,
+                        SubDevice = SubDevice.Root
+                    });
+                    RunSafe(() => this.SetReset(resetType));
                     return new RDMMessage()
                     {
                         SourceUID = message.DestUID,

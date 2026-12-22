@@ -28,7 +28,7 @@ public sealed class DeviceInfoOffstageModule : AbstractParameterIDModule
     /// <summary>The description of a personality (DMX_PERSONALITY_DESCRIPTION), <c>null</c> if not known.</summary>
     public string PersonalityName(byte personality)
     {
-        if (ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.DMX_PERSONALITY_DESCRIPTION, out object value) == true
+        if (ParentDevice?.TryGetParameterValue(ERDM_Parameter.DMX_PERSONALITY_DESCRIPTION, out object value) == true
             && value is ConcurrentDictionary<object, object> dict && dict.TryGetValue(personality, out object description)
             && description is RDMDMXPersonalityDescription d && !string.IsNullOrWhiteSpace(d.Description))
             return d.Description;
@@ -103,14 +103,27 @@ public sealed class DeviceInfoOffstageModule : AbstractParameterIDModule
         {
             if (message.PDL != GetDeviceInfoOffstageRequest.PDL || message.Value is not GetDeviceInfoOffstageRequest request)
                 return response(message, ERDM_NackReason.FORMAT_ERROR);
-            // the sub-devices of a generated device have no personalities of their own here
-            if (request.SubDeviceRequested != 0 || request.SubDevicePersonalityRequested != 0)
-                return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
             if (offstage(ParentGeneratedDevice, request.RootPersonality) is not RDMDeviceInfo info)
                 return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
-            var answer = response(message);
-            answer.ParameterData = new GetDeviceInfoOffstageResponse(request.RootPersonality, 0, 0, info).ToPayloadData();
-            return answer;
+            if (request.SubDeviceRequested == 0)
+            {
+                // E1.37-5 4.17: for the root the personality of the sub-device is 0
+                if (request.SubDevicePersonalityRequested != 0)
+                    return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
+                var answer = response(message);
+                answer.ParameterData = new GetDeviceInfoOffstageResponse(request.RootPersonality, 0, 0, info).ToPayloadData();
+                return answer;
+            }
+            // E1.37-5 4.17: a sub-device the device does not have is out of range
+            var subDevice = ParentGeneratedDevice.SubDevices?.OfType<AbstractGeneratedRDMDevice>()
+                .FirstOrDefault(sd => sd.Subdevice.ID == request.SubDeviceRequested);
+            if (subDevice is null)
+                return response(message, ERDM_NackReason.SUB_DEVICE_OUT_OF_RANGE);
+            if (offstage(subDevice, request.SubDevicePersonalityRequested) is not RDMDeviceInfo subInfo)
+                return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
+            var subAnswer = response(message);
+            subAnswer.ParameterData = new GetDeviceInfoOffstageResponse(request.RootPersonality, request.SubDeviceRequested, request.SubDevicePersonalityRequested, subInfo).ToPayloadData();
+            return subAnswer;
         }
         return base.handleRequest(message);
     }

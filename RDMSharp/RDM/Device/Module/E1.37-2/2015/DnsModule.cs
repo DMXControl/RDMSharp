@@ -173,7 +173,9 @@ public sealed class DnsModule : AbstractParameterIDModule
                 string domainName = message.Value as string ?? (message.PDL == 0 ? string.Empty : null);
                 if (domainName is null)
                     return response(message, ERDM_NackReason.FORMAT_ERROR);
-                if (!IsValidDomainName(domainName))
+                // a domain name is ASCII (E1.37-2 4.14, internationalized names in Punycode): the parser replaces other bytes, so the
+                // bytes as received are checked, a name with them is not stored in a changed form
+                if (message.ParameterData?.Any(b => b >= 0x80) == true || !IsValidDomainName(domainName))
                     return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
                 ParentGeneratedDevice?.setParameterValue(ERDM_Parameter.DNS_DOMAIN_NAME, domainName);
                 return response(message);

@@ -3,7 +3,7 @@
 namespace RDMSharp.RDM.Device.Module;
 
 /// <summary>
-/// METADATA_JSON_URL (E1.37-5 4.8): where the JSON defines of the manufacturer specific parameters of the device can be downloaded.
+/// METADATA_JSON_URL (E1.37-5 5.5): where the JSON defines of the manufacturer specific parameters of the device can be downloaded.
 /// GET only. A URL longer than one packet is sent with ACK_OVERFLOW.
 /// </summary>
 public sealed class MetadataJsonUrlModule : AbstractSimpleStringParameterIDModule

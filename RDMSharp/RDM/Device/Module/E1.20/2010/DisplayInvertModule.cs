@@ -39,6 +39,9 @@ public sealed class DisplayInvertModule : AbstractSimpleEnumParameterIDModule<ER
         }
     }
 
+    /// <summary>The value as <see cref="DisplayInvert"/> shows it (Auto of a Robe device as <see cref="ERDM_DisplayInvert.AUTO"/>).</summary>
+    public override object CurrentValue => DisplayInvert;
+
     public DisplayInvertModule(ERDM_DisplayInvert initialDisplayInvert = ERDM_DisplayInvert.AUTO) : base(
         initialDisplayInvert,
         _moduleName,

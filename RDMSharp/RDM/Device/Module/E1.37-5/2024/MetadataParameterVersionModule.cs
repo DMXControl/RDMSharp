@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 namespace RDMSharp.RDM.Device.Module;
 
 /// <summary>
-/// METADATA_PARAMETER_VERSION (E1.37-5 4.6): the version of the define of a manufacturer specific parameter; a controller that keeps a
+/// METADATA_PARAMETER_VERSION (E1.37-5 5.3): the version of the define of a manufacturer specific parameter; a controller that keeps a
 /// define (e.g. from METADATA_JSON) sees by it whether the device describes the parameter anew. GET with the PID of the parameter.
 /// <list type="bullet">
 /// <item>Generated device: answers the given versions; a parameter without one is answered with DATA_OUT_OF_RANGE.</item>

@@ -32,9 +32,39 @@ public sealed class EndpointsModule : AbstractParameterIDModule
         ERDM_Parameter.BACKGROUND_QUEUED_STATUS_POLICY_DESCRIPTION
     };
 
+    /// <summary>The parameters that can be set per endpoint (E1.37-7 6.3 - 6.10); BROADCAST_ENDPOINT sets all endpoints.</summary>
+    private static readonly HashSet<ERDM_Parameter> _settableEndpointParameters = new HashSet<ERDM_Parameter>
+    {
+        ERDM_Parameter.IDENTIFY_ENDPOINT,
+        ERDM_Parameter.ENDPOINT_TO_UNIVERSE,
+        ERDM_Parameter.ENDPOINT_MODE,
+        ERDM_Parameter.ENDPOINT_LABEL,
+        ERDM_Parameter.RDM_TRAFFIC_ENABLE,
+        ERDM_Parameter.DISCOVERY_STATE,
+        ERDM_Parameter.BACKGROUND_DISCOVERY,
+        ERDM_Parameter.ENDPOINT_TIMING,
+    };
+
+    /// <summary>The parameters that are answered per endpoint (E1.37-7 6.3 - 6.13), with the Endpoint ID as the index.</summary>
+    private static readonly ERDM_Parameter[] _endpointParameters = _settableEndpointParameters.Concat(new[]
+    {
+        ERDM_Parameter.ENDPOINT_RESPONDERS,
+        ERDM_Parameter.ENDPOINT_RESPONDER_LIST_CHANGE,
+    }).ToArray();
+
+    /// <summary>E1.37-7 6.3 ff. (E1.33 Appendix A): in a SET, all endpoints of the device are set to the same value.</summary>
+    public const ushort BROADCAST_ENDPOINT = 0xFFFF;
+    /// <summary>E1.37-7 5.2: the highest Endpoint ID.</summary>
+    public const ushort MAX_ENDPOINT_ID = 63999;
+    /// <summary>E1.37-7 6.4: the highest Universe Number of a Standard Universe (0 is unpatched).</summary>
+    public const ushort MAX_UNIVERSE = 63999;
+    /// <summary>E1.37-7 6.8: the highest Device Count.</summary>
+    private const ushort MAX_DEVICE_COUNT = 63999;
+
     public override string DisplayName => _moduleDisplayName;
 
-    private readonly ConcurrentDictionary<ushort, Endpoint> _endpoints;
+    // initialized with the field: the remote device can report a value before the constructor body has run
+    private readonly ConcurrentDictionary<ushort, Endpoint> _endpoints = new ConcurrentDictionary<ushort, Endpoint>();
     public IReadOnlyCollection<Endpoint> Endpoints
     {
         get
@@ -43,27 +73,40 @@ public sealed class EndpointsModule : AbstractParameterIDModule
         }
     }
 
+    /// <summary>The endpoint with the ID <paramref name="endpointId"/>, without copying the list of all endpoints.</summary>
+    public bool TryGetEndpoint(ushort endpointId, out Endpoint endpoint)
+        => _endpoints.TryGetValue(endpointId, out endpoint);
+
     internal void AddEndpoint(Endpoint endpoint)
     {
-        if (_endpoints.ContainsKey(endpoint.EndpointId))
+        if (endpoint is null)
+            throw new ArgumentNullException(nameof(endpoint));
+        if (endpoint.EndpointId == 0 || endpoint.EndpointId > MAX_ENDPOINT_ID)
+            throw new ArgumentOutOfRangeException(nameof(endpoint), $"The Endpoint ID {endpoint.EndpointId} is not in the range 1 - {MAX_ENDPOINT_ID}.");
+        if (!_endpoints.TryAdd(endpoint.EndpointId, endpoint))
             throw new ArgumentException($"An endpoint with the ID {endpoint.EndpointId} already exists.");
-        if (_endpoints.TryAdd(endpoint.EndpointId, endpoint))
-        {
-            ListChanged++;
-            this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_LIST, new GetEndpointListResponse(listChanged, _endpoints.Values.Select(ep => new EndpointDescriptor(ep.EndpointId, ep.Type)).ToArray()));
-            this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_LIST_CHANGE, ListChanged);
-        }
+
+        // without a device the endpoint is part of the configuration the device starts with
+        if (ParentGeneratedDevice is null)
+            return;
+
+        registerEndpoint(endpoint);
+        publishEndpointAnswers(endpoint.EndpointId);
+        ListChanged++;
+        publishEndpointList();
     }
     internal void RemoveEndpoint(ushort endpointId)
     {
-        if (!_endpoints.ContainsKey(endpointId))
+        if (!_endpoints.TryRemove(endpointId, out Endpoint endpoint))
             throw new ArgumentException($"No endpoint with the ID {endpointId} exists.");
-        if (_endpoints.TryRemove(endpointId, out _))
-        {
-            ListChanged++;
-            this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_LIST, new GetEndpointListResponse(listChanged, _endpoints.Values.Select(ep => new EndpointDescriptor(ep.EndpointId, ep.Type)).ToArray()));
-            this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_LIST_CHANGE, ListChanged);
-        }
+
+        if (ParentGeneratedDevice is null)
+            return;
+
+        unregisterEndpoint(endpoint);
+        publishEndpointAnswers(null);
+        ListChanged++;
+        publishEndpointList();
     }
 
     private uint listChanged;
@@ -90,7 +133,8 @@ public sealed class EndpointsModule : AbstractParameterIDModule
             if (_backgroundQueuedStatusPolicy == value)
                 return;
             _backgroundQueuedStatusPolicy = value;
-            ParentGeneratedDevice.setParameterValue(ERDM_Parameter.BACKGROUND_QUEUED_STATUS_POLICY, new GetBackgroundQueuedStatusPolicyResponse(this._backgroundQueuedStatusPolicy.Value, (byte)this.backgroundQueueStatusPolicyDescriptionDict.Count));
+            // a controller only follows the device: there is nothing to answer
+            ParentGeneratedDevice?.setParameterValue(ERDM_Parameter.BACKGROUND_QUEUED_STATUS_POLICY, new GetBackgroundQueuedStatusPolicyResponse(this._backgroundQueuedStatusPolicy.Value, (byte)this._backgroundQueuedStatusPolicyDescriptions.Count));
             OnPropertyChanged(nameof(BackgroundQueuedStatusPolicy));
         }
     }
@@ -105,19 +149,23 @@ public sealed class EndpointsModule : AbstractParameterIDModule
         get { return _timingDescriptions.AsReadOnly(); }
     }
 
-    private ConcurrentDictionary<object, object> identifyDict = new ConcurrentDictionary<object, object>();
-    private ConcurrentDictionary<object, object> universeDict = new ConcurrentDictionary<object, object>();
-    private ConcurrentDictionary<object, object> modeDict = new ConcurrentDictionary<object, object>();
-    private ConcurrentDictionary<object, object> lableDict = new ConcurrentDictionary<object, object>();
-    private ConcurrentDictionary<object, object> rdmTraficDict = new ConcurrentDictionary<object, object>();
-    private ConcurrentDictionary<object, object> discoveryStateDict = new ConcurrentDictionary<object, object>();
-    private ConcurrentDictionary<object, object> backgroundDiscoveryDict = new ConcurrentDictionary<object, object>();
-    private ConcurrentDictionary<object, object> timingDict = new ConcurrentDictionary<object, object>();
-    private ConcurrentDictionary<object, object> respondersDict = new ConcurrentDictionary<object, object>();
-    private ConcurrentDictionary<object, object> responderListChangedDict = new ConcurrentDictionary<object, object>();
+    // the answers of the generated device, per Endpoint ID
+    private readonly ConcurrentDictionary<object, object> identifyDict = new ConcurrentDictionary<object, object>();
+    private readonly ConcurrentDictionary<object, object> universeDict = new ConcurrentDictionary<object, object>();
+    private readonly ConcurrentDictionary<object, object> modeDict = new ConcurrentDictionary<object, object>();
+    private readonly ConcurrentDictionary<object, object> lableDict = new ConcurrentDictionary<object, object>();
+    private readonly ConcurrentDictionary<object, object> rdmTraficDict = new ConcurrentDictionary<object, object>();
+    private readonly ConcurrentDictionary<object, object> discoveryStateDict = new ConcurrentDictionary<object, object>();
+    private readonly ConcurrentDictionary<object, object> backgroundDiscoveryDict = new ConcurrentDictionary<object, object>();
+    private readonly ConcurrentDictionary<object, object> timingDict = new ConcurrentDictionary<object, object>();
+    private readonly ConcurrentDictionary<object, object> respondersDict = new ConcurrentDictionary<object, object>();
+    private readonly ConcurrentDictionary<object, object> responderListChangedDict = new ConcurrentDictionary<object, object>();
 
-    private ConcurrentDictionary<object, object> timingDescriptionDict = new ConcurrentDictionary<object, object>();
-    private ConcurrentDictionary<object, object> backgroundQueueStatusPolicyDescriptionDict = new ConcurrentDictionary<object, object>();
+    private readonly ConcurrentDictionary<object, object> timingDescriptionDict = new ConcurrentDictionary<object, object>();
+    private readonly ConcurrentDictionary<object, object> backgroundQueueStatusPolicyDescriptionDict = new ConcurrentDictionary<object, object>();
+
+    /// <summary>The controller knows the endpoints of the device: an endpoint added later is read at once.</summary>
+    private volatile bool remoteEndpointListKnown;
 
     public EndpointsModule(
         byte backgroundQueuedStatusPolicy,
@@ -136,8 +184,6 @@ public sealed class EndpointsModule : AbstractParameterIDModule
             throw new IndexOutOfRangeException($"Maximum lenght of {nameof(timingDescriptions)} is {byte.MaxValue}");
         _timingDescriptions = timingDescriptions;
 
-        _endpoints = new ConcurrentDictionary<ushort, Endpoint>();
-
         if (endpoints.Any(ep => ep.EndpointId == 0))
             throw new ArgumentOutOfRangeException(nameof(endpoints));
 
@@ -149,45 +195,23 @@ public sealed class EndpointsModule : AbstractParameterIDModule
         _moduleName,
         _moduleParameters)
     {
-        _endpoints = new ConcurrentDictionary<ushort, Endpoint>();
-        _backgroundQueuedStatusPolicyDescriptions = new Dictionary<byte, string>();
-        _timingDescriptions = new Dictionary<byte, string>();
+        _backgroundQueuedStatusPolicyDescriptions = new ConcurrentDictionary<byte, string>();
+        _timingDescriptions = new ConcurrentDictionary<byte, string>();
 
-        fillFromRemoteCache();
+        // the descriptions are kept with the device model (the same for all devices of the model): the device reports them only
+        // when the model learns them, the ones it already knows are taken here. The values of the device itself follow with
+        // ApplyCachedValues and ParameterChanged.
+        foreach (var parameter in new[] { ERDM_Parameter.ENDPOINT_TIMING_DESCRIPTION, ERDM_Parameter.BACKGROUND_QUEUED_STATUS_POLICY_DESCRIPTION })
+            if (remoteDevice is not null && remoteDevice.TryGetParameterValue(parameter, out object value))
+                ParameterChanged(parameter, value, null);
     }
+
+    #region Generated device (responder)
 
     protected override void OnParentGeneratedDeviceChanged(AbstractGeneratedRDMDevice device)
     {
-
         foreach (var epoint in _endpoints.Values)
-        {
-            if (epoint.Identify.HasValue)
-                identifyDict.TryAdd(epoint.EndpointId, new GetSetIdentifyEndpoint(epoint.EndpointId, epoint.Identify.Value));
-
-            if (epoint.Universe.HasValue)
-                universeDict.TryAdd(epoint.EndpointId, new GetSetEndpointToUniverse(epoint.EndpointId, epoint.Universe.Value));
-
-            if (epoint.Mode.HasValue)
-                modeDict.TryAdd(epoint.EndpointId, new GetSetEndpointMode(epoint.EndpointId, epoint.Mode.Value));
-
-            if (epoint.Lable != null)
-                lableDict.TryAdd(epoint.EndpointId, new GetSetEndpointLabel(epoint.EndpointId, epoint.Lable));
-
-            if (epoint.RDMTraffic.HasValue)
-                rdmTraficDict.TryAdd(epoint.EndpointId, new GetSetEndpointRDMTrafficEnable(epoint.EndpointId, epoint.RDMTraffic.Value));
-
-            if (epoint.DiscoveryState.HasValue)
-                discoveryStateDict.TryAdd(epoint.EndpointId, new GetDiscoveryStateResponse(epoint.EndpointId, epoint.DiscoveryStateCount ?? 0, epoint.DiscoveryState.Value));
-
-            if (epoint.BackgroundDiscovery.HasValue)
-                backgroundDiscoveryDict.TryAdd(epoint.EndpointId, new GetSetEndpointBackgroundDiscovery(epoint.EndpointId, epoint.BackgroundDiscovery.Value));
-
-            if (epoint.Timing.HasValue)
-                timingDict.TryAdd(epoint.EndpointId, new GetEndpointTimingResponse(epoint.EndpointId, epoint.Timing.Value, (byte)this.TimingDescriptions.Count));
-            respondersDict.TryAdd(epoint.EndpointId, new GetEndpointRespondersResponse(epoint.EndpointId, epoint.ResponderListChanged, epoint.Responders.ToArray()));
-            responderListChangedDict.TryAdd(epoint.EndpointId, new GetEndpointResponderListChangeResponse(epoint.EndpointId, epoint.ResponderListChanged));
-            epoint.PropertyChanged += Endpoint_PropertyChanged;
-        }
+            registerEndpoint(epoint);
 
         foreach (var bDisc in _backgroundQueuedStatusPolicyDescriptions)
             backgroundQueueStatusPolicyDescriptionDict.TryAdd(bDisc.Key, new GetBackgroundQueuedStatusPolicyDescriptionResponse(bDisc.Key, bDisc.Value));
@@ -195,570 +219,631 @@ public sealed class EndpointsModule : AbstractParameterIDModule
         foreach (var tDisc in _timingDescriptions)
             timingDescriptionDict.TryAdd(tDisc.Key, new GetEndpointTimingDescriptionResponse(tDisc.Key, tDisc.Value));
 
-        ParentGeneratedDevice.setParameterValue(ERDM_Parameter.IDENTIFY_ENDPOINT, identifyDict);
-        ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_TO_UNIVERSE, universeDict);
-        ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_MODE, modeDict);
-        ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_LABEL, lableDict);
-        ParentGeneratedDevice.setParameterValue(ERDM_Parameter.RDM_TRAFFIC_ENABLE, rdmTraficDict);
-        ParentGeneratedDevice.setParameterValue(ERDM_Parameter.DISCOVERY_STATE, discoveryStateDict);
-        ParentGeneratedDevice.setParameterValue(ERDM_Parameter.BACKGROUND_DISCOVERY, backgroundDiscoveryDict);
-        ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_TIMING, timingDict);
-        ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_RESPONDERS, respondersDict);
-        ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_RESPONDER_LIST_CHANGE, responderListChangedDict);
+        publishEndpointAnswers(null);
 
         ParentGeneratedDevice.setParameterValue(ERDM_Parameter.BACKGROUND_QUEUED_STATUS_POLICY_DESCRIPTION, backgroundQueueStatusPolicyDescriptionDict);
         ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_TIMING_DESCRIPTION, timingDescriptionDict);
 
-        //ParentGeneratedDevice.setParameterValue(ERDM_Parameter.BINDING_CONTROL_FIELDS, null); // Handled dynamically in handleRequest, because of two identifiers (endpoint and responder UID)
+        // BINDING_CONTROL_FIELDS is answered in handleRequest: it has two identifiers (endpoint and responder UID)
         if (this._backgroundQueuedStatusPolicy.HasValue)
-            ParentGeneratedDevice.setParameterValue(ERDM_Parameter.BACKGROUND_QUEUED_STATUS_POLICY, new GetBackgroundQueuedStatusPolicyResponse(this._backgroundQueuedStatusPolicy.Value, (byte)this.backgroundQueueStatusPolicyDescriptionDict.Count));
+            ParentGeneratedDevice.setParameterValue(ERDM_Parameter.BACKGROUND_QUEUED_STATUS_POLICY, new GetBackgroundQueuedStatusPolicyResponse(this._backgroundQueuedStatusPolicy.Value, (byte)this._backgroundQueuedStatusPolicyDescriptions.Count));
 
+        publishEndpointList();
+    }
+
+    private ConcurrentDictionary<object, object> answersOf(ERDM_Parameter parameter)
+    {
+        switch (parameter)
+        {
+            case ERDM_Parameter.IDENTIFY_ENDPOINT: return identifyDict;
+            case ERDM_Parameter.ENDPOINT_TO_UNIVERSE: return universeDict;
+            case ERDM_Parameter.ENDPOINT_MODE: return modeDict;
+            case ERDM_Parameter.ENDPOINT_LABEL: return lableDict;
+            case ERDM_Parameter.RDM_TRAFFIC_ENABLE: return rdmTraficDict;
+            case ERDM_Parameter.DISCOVERY_STATE: return discoveryStateDict;
+            case ERDM_Parameter.BACKGROUND_DISCOVERY: return backgroundDiscoveryDict;
+            case ERDM_Parameter.ENDPOINT_TIMING: return timingDict;
+            case ERDM_Parameter.ENDPOINT_RESPONDERS: return respondersDict;
+            case ERDM_Parameter.ENDPOINT_RESPONDER_LIST_CHANGE: return responderListChangedDict;
+        }
+        return null;
+    }
+
+    /// <summary>The answer of <paramref name="endpoint"/> for <paramref name="parameter"/>; <c>null</c> if the endpoint has no value.</summary>
+    private object answerOf(Endpoint endpoint, ERDM_Parameter parameter)
+    {
+        ushort id = endpoint.EndpointId;
+        switch (parameter)
+        {
+            case ERDM_Parameter.IDENTIFY_ENDPOINT:
+                return endpoint.Identify is bool identify ? new GetSetIdentifyEndpoint(id, identify) : null;
+            case ERDM_Parameter.ENDPOINT_TO_UNIVERSE:
+                return endpoint.Universe is ushort universe ? new GetSetEndpointToUniverse(id, universe) : null;
+            case ERDM_Parameter.ENDPOINT_MODE:
+                return endpoint.Mode is ERDM_EndpointMode mode ? new GetSetEndpointMode(id, mode) : null;
+            case ERDM_Parameter.ENDPOINT_LABEL:
+                return endpoint.Lable is string label ? new GetSetEndpointLabel(id, label) : null;
+            case ERDM_Parameter.RDM_TRAFFIC_ENABLE:
+                return endpoint.RDMTraffic is bool traffic ? new GetSetEndpointRDMTrafficEnable(id, traffic) : null;
+            case ERDM_Parameter.DISCOVERY_STATE:
+                if (endpoint.DiscoveryState is not ERDM_DiscoveryState state)
+                    return null;
+                // E1.37-7 6.8: without a count the Device Count is DISCOVERY_COUNT_INCOMPLETE before the first discovery, else DISCOVERY_COUNT_UNKNOWN
+                ushort count = endpoint.DiscoveryStateCount ?? (state == ERDM_DiscoveryState.INCOMPLETE ? (ushort)0x0000 : (ushort)0xFFFF);
+                return new GetDiscoveryStateResponse(id, count, state);
+            case ERDM_Parameter.BACKGROUND_DISCOVERY:
+                return endpoint.BackgroundDiscovery is bool background ? new GetSetEndpointBackgroundDiscovery(id, background) : null;
+            case ERDM_Parameter.ENDPOINT_TIMING:
+                return endpoint.Timing is byte timing ? new GetEndpointTimingResponse(id, timing, (byte)this._timingDescriptions.Count) : null;
+            case ERDM_Parameter.ENDPOINT_RESPONDERS:
+                return new GetEndpointRespondersResponse(id, endpoint.ResponderListChanged, endpoint.Responders.ToArray());
+            case ERDM_Parameter.ENDPOINT_RESPONDER_LIST_CHANGE:
+                return new GetEndpointResponderListChangeResponse(id, endpoint.ResponderListChanged);
+        }
+        return null;
+    }
+
+    /// <summary>Writes the answer of <paramref name="endpoint"/> for <paramref name="parameter"/>; <c>true</c> if it changed.</summary>
+    private bool updateAnswer(Endpoint endpoint, ERDM_Parameter parameter)
+    {
+        var dict = answersOf(parameter);
+        if (dict is null)
+            return false;
+        object answer = answerOf(endpoint, parameter);
+        if (answer is null)
+            return dict.TryRemove(endpoint.EndpointId, out _);
+        dict[endpoint.EndpointId] = answer;
+        return true;
+    }
+
+    private void registerEndpoint(Endpoint endpoint)
+    {
+        foreach (var parameter in _endpointParameters)
+            updateAnswer(endpoint, parameter);
+        // never subscribed twice
+        endpoint.PropertyChanged -= Endpoint_PropertyChanged;
+        endpoint.PropertyChanged += Endpoint_PropertyChanged;
+    }
+    private void unregisterEndpoint(Endpoint endpoint)
+    {
+        endpoint.PropertyChanged -= Endpoint_PropertyChanged;
+        foreach (var parameter in _endpointParameters)
+            answersOf(parameter).TryRemove(endpoint.EndpointId, out _);
+    }
+
+    /// <summary>Hands the answers of all endpoints to the device; <paramref name="changedEndpoint"/>: only the answers of this endpoint changed.</summary>
+    private void publishEndpointAnswers(ushort? changedEndpoint)
+    {
+        foreach (var parameter in _endpointParameters)
+            ParentGeneratedDevice.setParameterValue(parameter, answersOf(parameter), changedEndpoint);
+    }
+
+    private void publishEndpointList()
+    {
         ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_LIST, new GetEndpointListResponse(listChanged, _endpoints.Values.Select(ep => new EndpointDescriptor(ep.EndpointId, ep.Type)).ToArray()));
         ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_LIST_CHANGE, listChanged);
-    }
-    private void fillFromRemoteCache()
-    {
-        try
-        {
-            var values = ParentRemoteDevice.GetAllParameterValues();
-
-
-            if (values.TryGetValue(ERDM_Parameter.IDENTIFY_ENDPOINT, out object value) && value is ConcurrentDictionary<object, object> _identifyDict)
-                identifyDict = _identifyDict;
-
-            if (values.TryGetValue(ERDM_Parameter.ENDPOINT_TO_UNIVERSE, out value) && value is ConcurrentDictionary<object, object> _universeDict)
-                universeDict = _universeDict;
-
-            if (values.TryGetValue(ERDM_Parameter.ENDPOINT_MODE, out value) && value is ConcurrentDictionary<object, object> _modeDict)
-                modeDict = _modeDict;
-
-            if (values.TryGetValue(ERDM_Parameter.ENDPOINT_LABEL, out value) && value is ConcurrentDictionary<object, object> _lableDict)
-                lableDict = _lableDict;
-
-            if (values.TryGetValue(ERDM_Parameter.RDM_TRAFFIC_ENABLE, out value) && value is ConcurrentDictionary<object, object> _rdmTraficDict)
-                rdmTraficDict = _rdmTraficDict;
-
-            if (values.TryGetValue(ERDM_Parameter.DISCOVERY_STATE, out value) && value is ConcurrentDictionary<object, object> _discoveryStateDict)
-                discoveryStateDict = _discoveryStateDict;
-
-            if (values.TryGetValue(ERDM_Parameter.BACKGROUND_DISCOVERY, out value) && value is ConcurrentDictionary<object, object> _backgroundDiscoveryDict)
-                backgroundDiscoveryDict = _backgroundDiscoveryDict;
-
-            if (values.TryGetValue(ERDM_Parameter.ENDPOINT_TIMING, out value) && value is ConcurrentDictionary<object, object> _timingDict)
-                timingDict = _timingDict;
-
-            if (values.TryGetValue(ERDM_Parameter.ENDPOINT_RESPONDERS, out value) && value is ConcurrentDictionary<object, object> _respondersDict)
-                respondersDict = _respondersDict;
-
-            if (values.TryGetValue(ERDM_Parameter.ENDPOINT_RESPONDER_LIST_CHANGE, out value) && value is ConcurrentDictionary<object, object> _responderListChangedDict)
-                responderListChangedDict = _responderListChangedDict;
-
-
-            if (values.TryGetValue(ERDM_Parameter.BACKGROUND_QUEUED_STATUS_POLICY_DESCRIPTION, out value) && value is ConcurrentDictionary<object, object> _backgroundQueueStatusPolicyDescriptionDict)
-                backgroundQueueStatusPolicyDescriptionDict = _backgroundQueueStatusPolicyDescriptionDict;
-
-            if (values.TryGetValue(ERDM_Parameter.ENDPOINT_TIMING_DESCRIPTION, out value) && value is ConcurrentDictionary<object, object> _timingDescriptionDict)
-                timingDescriptionDict = _timingDescriptionDict;
-
-            if (values.TryGetValue(ERDM_Parameter.BACKGROUND_QUEUED_STATUS_POLICY, out value) && value is GetBackgroundQueuedStatusPolicyResponse getBackgroundQueuedStatusPolicyResponse)
-                this._backgroundQueuedStatusPolicy = getBackgroundQueuedStatusPolicyResponse.PolicyId;
-
-            if (values.TryGetValue(ERDM_Parameter.ENDPOINT_LIST_CHANGE, out value) && value is uint _listChanged)
-                this.listChanged = _listChanged;
-
-
-            bool backgroundQueueStatusPolicyDescriptionChanged = false;
-            foreach (var backgroundQueueStatusPolicy in backgroundQueueStatusPolicyDescriptionDict)
-            {
-                byte key = (byte)backgroundQueueStatusPolicy.Key;
-                if (!_backgroundQueuedStatusPolicyDescriptions.TryGetValue(key, out string description))
-                {
-                    _backgroundQueuedStatusPolicyDescriptions[key] = ((GetEndpointTimingDescriptionResponse)backgroundQueueStatusPolicy.Value).Description;
-                    backgroundQueueStatusPolicyDescriptionChanged = true;
-                }
-                else if (!string.Equals(description, ((GetEndpointTimingDescriptionResponse)backgroundQueueStatusPolicy.Value).Description))
-                {
-                    _backgroundQueuedStatusPolicyDescriptions[key] = ((GetEndpointTimingDescriptionResponse)backgroundQueueStatusPolicy.Value).Description;
-                    backgroundQueueStatusPolicyDescriptionChanged = true;
-                }
-            }
-
-            bool timingDescriptionChanged = false;
-            foreach (var timing in timingDescriptionDict)
-            {
-                byte key = (byte)timing.Key;
-                if (!_timingDescriptions.TryGetValue(key, out string description))
-                {
-                    _timingDescriptions[key] = ((GetEndpointTimingDescriptionResponse)timing.Value).Description;
-                    timingDescriptionChanged = true;
-                }
-                else if (!string.Equals(description, ((GetEndpointTimingDescriptionResponse)timing.Value).Description))
-                {
-                    _timingDescriptions[key] = ((GetEndpointTimingDescriptionResponse)timing.Value).Description;
-                    timingDescriptionChanged = true;
-                }
-            }
-            if (backgroundQueueStatusPolicyDescriptionChanged)
-                OnPropertyChanged(nameof(BackgroundQueuedStatusPolicyDescriptions));
-            if (timingDescriptionChanged)
-                OnPropertyChanged(nameof(TimingDescriptions));
-
-
-            if (values.TryGetValue(ERDM_Parameter.ENDPOINT_LIST, out value) && value is EndpointDescriptor[] endpointDescriptors)
-                foreach (EndpointDescriptor endpointDescriptor in endpointDescriptors)
-                {
-                    ushort endpointId = endpointDescriptor.EndpointId;
-                    RemoteEndpoint _endpoint = null;
-                    if (!_endpoints.TryGetValue(endpointId, out Endpoint _epoint))
-                    {
-                        _endpoint = new RemoteEndpoint(this, endpointId, endpointDescriptor.EndpointType);
-                        _endpoints.TryAdd(endpointId, _endpoint);
-                    }
-
-                    if (_epoint is RemoteEndpoint)
-                        _endpoint = (RemoteEndpoint)_epoint;
-
-                    if (identifyDict.TryGetValue(endpointId, out object identifyValue) && identifyValue is GetSetIdentifyEndpoint getSetIdentifyEndpoint)
-                        _endpoint.Identify = getSetIdentifyEndpoint.IdentifyState;
-
-                    if (universeDict.TryGetValue(endpointId, out object universeValue) && universeValue is GetSetEndpointToUniverse getSetEndpointToUniverse)
-                        _endpoint.Universe = getSetEndpointToUniverse.Universe;
-
-                    if (modeDict.TryGetValue(endpointId, out object modeValue) && modeValue is GetSetEndpointMode getSetEndpointMode)
-                        _endpoint.Mode = getSetEndpointMode.EndpointMode;
-
-                    if (lableDict.TryGetValue(endpointId, out object lableValue) && lableValue is GetSetEndpointLabel getSetEndpointLabel)
-                        _endpoint.Lable = getSetEndpointLabel.EndpointLabel;
-
-                    if (rdmTraficDict.TryGetValue(endpointId, out object rdmTraficValue) && rdmTraficValue is GetSetEndpointRDMTrafficEnable getSetEndpointRDMTrafficEnable)
-                        _endpoint.RDMTraffic = getSetEndpointRDMTrafficEnable.RDMTrafficEnabled;
-
-                    if (discoveryStateDict.TryGetValue(endpointId, out object discoveryStateValue) && discoveryStateValue is GetDiscoveryStateResponse getDiscoveryStateResponse)
-                        _endpoint.DiscoveryState = getDiscoveryStateResponse.DiscoveryState;
-
-                    if (backgroundDiscoveryDict.TryGetValue(endpointId, out object backgroundDiscoveryValue) && backgroundDiscoveryValue is GetSetEndpointBackgroundDiscovery getSetEndpointBackgroundDiscovery)
-                        _endpoint.BackgroundDiscovery = getSetEndpointBackgroundDiscovery.BackgroundDiscovery;
-
-                    if (timingDict.TryGetValue(endpointId, out object timingValue) && timingValue is GetEndpointTimingResponse getEndpointTimingResponse)
-                        _endpoint.Timing = getEndpointTimingResponse.TimingId;
-
-                    if (respondersDict.TryGetValue(endpointId, out object respondersValue) && respondersValue is GetEndpointRespondersResponse getEndpointRespondersResponse)
-                        _endpoint.Responders = getEndpointRespondersResponse.UIDs;
-
-                    if (responderListChangedDict.TryGetValue(endpointId, out object responderListChangedValue) && responderListChangedValue is GetEndpointResponderListChangeResponse getEndpointResponderListChangeResponse)
-                        _endpoint.ResponderListChanged = getEndpointResponderListChangeResponse.ListChangeNumber;
-                }
-        }
-        catch (Exception e)
-        {
-            Logger?.LogError(e);
-        }
     }
 
     private void Endpoint_PropertyChanged(object sender, PropertyChangedEventArgs e)
     {
-        Endpoint endpoint = (Endpoint)sender;
+        if (sender is not Endpoint endpoint || ParentGeneratedDevice is null)
+            return;
+        // an endpoint that is no longer on the device is not answered
+        if (!_endpoints.TryGetValue(endpoint.EndpointId, out var known) || !ReferenceEquals(known, endpoint))
+            return;
 
+        ERDM_Parameter[] parameters;
         switch (e.PropertyName)
         {
-            case (nameof(Endpoint.Identify)):
-                var newIdentifyValue = new GetSetIdentifyEndpoint(endpoint.EndpointId, endpoint.Identify.Value);
-                this.identifyDict.AddOrUpdate(endpoint.EndpointId, (_) => newIdentifyValue, (_, _) => newIdentifyValue);
-                this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.IDENTIFY_ENDPOINT, this.identifyDict, endpoint.EndpointId);
-                break;
-            case (nameof(Endpoint.Universe)):
-                var newUniverseValue = new GetSetEndpointToUniverse(endpoint.EndpointId, endpoint.Universe.Value);
-                this.universeDict.AddOrUpdate(endpoint.EndpointId, (_) => newUniverseValue, (_, _) => newUniverseValue);
-                this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_TO_UNIVERSE, this.universeDict, endpoint.EndpointId);
-                break;
-            case (nameof(Endpoint.Mode)):
-                var newModeValue = new GetSetEndpointMode(endpoint.EndpointId, endpoint.Mode.Value);
-                this.modeDict.AddOrUpdate(endpoint.EndpointId, (_) => newModeValue, (_, _) => newModeValue);
-                this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_MODE, this.modeDict, endpoint.EndpointId);
-                break;
-            case (nameof(Endpoint.Lable)):
-                var newLableValue = new GetSetEndpointLabel(endpoint.EndpointId, endpoint.Lable);
-                this.lableDict.AddOrUpdate(endpoint.EndpointId, (_) => newLableValue, (_, _) => newLableValue);
-                this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_LABEL, this.lableDict, endpoint.EndpointId);
-                break;
-            case (nameof(Endpoint.RDMTraffic)):
-                var newRDMTrafficValue = new GetSetEndpointRDMTrafficEnable(endpoint.EndpointId, endpoint.RDMTraffic.Value);
-                this.rdmTraficDict.AddOrUpdate(endpoint.EndpointId, (_) => newRDMTrafficValue, (_, _) => newRDMTrafficValue);
-                this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.RDM_TRAFFIC_ENABLE, this.rdmTraficDict, endpoint.EndpointId);
-                break;
-            case (nameof(Endpoint.DiscoveryState)):
-            case (nameof(Endpoint.DiscoveryStateCount)):
-                var newDiscoveryStateValue = new GetDiscoveryStateResponse(endpoint.EndpointId, endpoint.DiscoveryStateCount.Value, endpoint.DiscoveryState.Value);
-                this.discoveryStateDict.AddOrUpdate(endpoint.EndpointId, (_) => newDiscoveryStateValue, (_, _) => newDiscoveryStateValue);
-                this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.DISCOVERY_STATE, this.discoveryStateDict, endpoint.EndpointId);
-                break;
-            case (nameof(Endpoint.BackgroundDiscovery)):
-                var newBackgroundDiscoveryValue = new GetSetEndpointBackgroundDiscovery(endpoint.EndpointId, endpoint.BackgroundDiscovery.Value);
-                this.backgroundDiscoveryDict.AddOrUpdate(endpoint.EndpointId, (_) => newBackgroundDiscoveryValue, (_, _) => newBackgroundDiscoveryValue);
-                this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.BACKGROUND_DISCOVERY, this.backgroundDiscoveryDict, endpoint.EndpointId);
-                break;
-            case (nameof(Endpoint.Timing)):
-                var newTimingValue = new GetEndpointTimingResponse(endpoint.EndpointId, endpoint.Timing.Value, (byte)this.TimingDescriptions.Count);
-                this.timingDescriptionDict.AddOrUpdate(endpoint.EndpointId, (_) => newTimingValue, (_, _) => newTimingValue);
-                this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_TIMING, this.timingDescriptionDict, endpoint.EndpointId);
-                break;
-            case (nameof(Endpoint.Responders)):
-                var newRespondersValue = new GetEndpointRespondersResponse(endpoint.EndpointId, endpoint.ResponderListChanged, endpoint.Responders.ToArray());
-                this.respondersDict.AddOrUpdate(endpoint.EndpointId, (_) => newRespondersValue, (_, _) => newRespondersValue);
-                this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_RESPONDERS, this.respondersDict, endpoint.EndpointId);
-                break;
-            case (nameof(Endpoint.ResponderListChanged)):
-                var newResponderListChangedValue = new GetEndpointResponderListChangeResponse(endpoint.EndpointId, endpoint.ResponderListChanged);
-                this.responderListChangedDict.AddOrUpdate(endpoint.EndpointId, (_) => newResponderListChangedValue, (_, _) => newResponderListChangedValue);
-                this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.ENDPOINT_RESPONDER_LIST_CHANGE, this.responderListChangedDict, endpoint.EndpointId);
-                break;
+            case nameof(Endpoint.Identify): parameters = new[] { ERDM_Parameter.IDENTIFY_ENDPOINT }; break;
+            case nameof(Endpoint.Universe): parameters = new[] { ERDM_Parameter.ENDPOINT_TO_UNIVERSE }; break;
+            case nameof(Endpoint.Mode): parameters = new[] { ERDM_Parameter.ENDPOINT_MODE }; break;
+            case nameof(Endpoint.Lable): parameters = new[] { ERDM_Parameter.ENDPOINT_LABEL }; break;
+            case nameof(Endpoint.RDMTraffic): parameters = new[] { ERDM_Parameter.RDM_TRAFFIC_ENABLE }; break;
+            case nameof(Endpoint.DiscoveryState):
+            case nameof(Endpoint.DiscoveryStateCount): parameters = new[] { ERDM_Parameter.DISCOVERY_STATE }; break;
+            case nameof(Endpoint.BackgroundDiscovery): parameters = new[] { ERDM_Parameter.BACKGROUND_DISCOVERY }; break;
+            case nameof(Endpoint.Timing): parameters = new[] { ERDM_Parameter.ENDPOINT_TIMING }; break;
+            case nameof(Endpoint.Responders): parameters = new[] { ERDM_Parameter.ENDPOINT_RESPONDERS }; break;
+            // the answer of ENDPOINT_RESPONDERS holds the List Change Number as well
+            case nameof(Endpoint.ResponderListChanged): parameters = new[] { ERDM_Parameter.ENDPOINT_RESPONDER_LIST_CHANGE, ERDM_Parameter.ENDPOINT_RESPONDERS }; break;
+            default: return;
+        }
+        foreach (var parameter in parameters)
+        {
+            updateAnswer(endpoint, parameter);
+            this.ParentGeneratedDevice.setParameterValue(parameter, answersOf(parameter), endpoint.EndpointId);
         }
     }
 
-    protected override void ParameterChanged(ERDM_Parameter parameter, object newValue, object index)
-    {
-        RemoteEndpoint endpoint = null;
-        if (index is not null && index is ushort ui)
-            endpoint = _endpoints.Values.FirstOrDefault(epoint => epoint.EndpointId == ui) as RemoteEndpoint;
-
-        if (newValue is ConcurrentDictionary<object, object> dict && index is not null)
-            newValue = dict.GetValueOrDefault(index);
-
-        switch (parameter)
-        {
-            case ERDM_Parameter.ENDPOINT_LIST:
-                foreach (EndpointDescriptor endpointDescriptor in ((GetEndpointListResponse)newValue).Endpoints)
-                {
-                    ushort endpointId = endpointDescriptor.EndpointId;
-                    RemoteEndpoint _endpoint = null;
-                    if (!_endpoints.TryGetValue(endpointId, out Endpoint _epoint))
-                    {
-                        _endpoint = new RemoteEndpoint(this, endpointId, endpointDescriptor.EndpointType);
-                        _endpoints.TryAdd(endpointId, _endpoint);
-                    }
-                }
-                OnPropertyChanged(nameof(Endpoints));
-                break;
-
-            case ERDM_Parameter.IDENTIFY_ENDPOINT:
-                endpoint?.Identify = ((GetSetIdentifyEndpoint)newValue).IdentifyState;
-                break;
-
-            case ERDM_Parameter.ENDPOINT_TO_UNIVERSE:
-                endpoint?.Universe = ((GetSetEndpointToUniverse)newValue).Universe;
-                break;
-
-            case ERDM_Parameter.ENDPOINT_MODE:
-                endpoint?.Mode = ((GetSetEndpointMode)newValue).EndpointMode;
-                break;
-
-            case ERDM_Parameter.ENDPOINT_LABEL:
-                endpoint?.Lable = ((GetSetEndpointLabel)newValue).EndpointLabel;
-                break;
-
-            case ERDM_Parameter.RDM_TRAFFIC_ENABLE:
-                endpoint?.RDMTraffic = ((GetSetEndpointRDMTrafficEnable)newValue).RDMTrafficEnabled;
-                break;
-
-            case ERDM_Parameter.DISCOVERY_STATE:
-                endpoint?.DiscoveryState = ((GetDiscoveryStateResponse)newValue).DiscoveryState;
-                break;
-
-            case ERDM_Parameter.BACKGROUND_DISCOVERY:
-                endpoint?.BackgroundDiscovery = ((GetSetEndpointBackgroundDiscovery)newValue).BackgroundDiscovery;
-                break;
-
-            case ERDM_Parameter.ENDPOINT_TIMING:
-                endpoint?.Timing = ((GetEndpointTimingResponse)newValue).TimingId;
-                break;
-
-            case ERDM_Parameter.ENDPOINT_RESPONDERS:
-                endpoint?.Responders = ((GetEndpointRespondersResponse)newValue).UIDs;
-                break;
-
-            case ERDM_Parameter.ENDPOINT_RESPONDER_LIST_CHANGE:
-                endpoint?.ResponderListChanged = ((GetEndpointResponderListChangeResponse)newValue).ListChangeNumber;
-                break;
-
-            case ERDM_Parameter.ENDPOINT_LIST_CHANGE:
-                listChanged = (uint)newValue;
-                break;
-
-            case ERDM_Parameter.BACKGROUND_QUEUED_STATUS_POLICY:
-                BackgroundQueuedStatusPolicy = ((GetBackgroundQueuedStatusPolicyResponse)newValue).PolicyId;
-                break;
-        }
-    }
-    protected override RDMMessage handleRequest(RDMMessage message)
-    {
-        switch (message.Parameter)
-        {
-            case ERDM_Parameter.IDENTIFY_ENDPOINT when message.Command is ERDM_Command.SET_COMMAND:
-            case ERDM_Parameter.ENDPOINT_TO_UNIVERSE when message.Command is ERDM_Command.SET_COMMAND:
-            case ERDM_Parameter.ENDPOINT_MODE when message.Command is ERDM_Command.SET_COMMAND:
-            case ERDM_Parameter.ENDPOINT_LABEL when message.Command is ERDM_Command.SET_COMMAND:
-            case ERDM_Parameter.RDM_TRAFFIC_ENABLE when message.Command is ERDM_Command.SET_COMMAND:
-            case ERDM_Parameter.DISCOVERY_STATE when message.Command is ERDM_Command.SET_COMMAND:
-            case ERDM_Parameter.BACKGROUND_DISCOVERY when message.Command is ERDM_Command.SET_COMMAND:
-            case ERDM_Parameter.ENDPOINT_TIMING when message.Command is ERDM_Command.SET_COMMAND:
-                if (message.Value is null)
-                    return new RDMMessage(ERDM_NackReason.FORMAT_ERROR)
-                    {
-                        SourceUID = message.DestUID,
-                        DestUID = message.SourceUID,
-                        Command = ERDM_Command.SET_COMMAND_RESPONSE,
-                        Parameter = message.Parameter
-                    };
-
-                if (message.PDL >= 3)
-                {
-                    byte[] parameterData = message.ParameterData.Take(2).ToArray();
-                    ushort endpointId = message.ParameterData.Length > 0 ? Tools.DataToUShort(ref parameterData) : (ushort)0;
-
-                    if (_endpoints.Values.FirstOrDefault(epoint => epoint.EndpointId == endpointId) is not Endpoint epoint)
-                        return new RDMMessage(ERDM_NackReason.DATA_OUT_OF_RANGE)
-                        {
-                            SourceUID = message.DestUID,
-                            DestUID = message.SourceUID,
-                            Command = ERDM_Command.SET_COMMAND_RESPONSE,
-                            Parameter = message.Parameter
-                        };
-                    try
-                    {
-#if DEBUG
-                        if (message.SourceUID.Equals(new UID(0xeeee, 0xf0f0f0f0)))
-                            throw new System.Exception("Simulated hardware fault for testing purposes.");
-#endif
-                        switch (message.Parameter)
-                        {
-                            case ERDM_Parameter.IDENTIFY_ENDPOINT when message.Value is GetSetIdentifyEndpoint setIdentifyEndpoint:
-                                epoint.Identify = setIdentifyEndpoint.IdentifyState;
-                                break;
-
-                            case ERDM_Parameter.ENDPOINT_TO_UNIVERSE when message.Value is GetSetEndpointToUniverse setEndpointToUniverse:
-                                epoint.Universe = setEndpointToUniverse.Universe;
-                                break;
-
-                            case ERDM_Parameter.ENDPOINT_MODE when message.Value is GetSetEndpointMode setEndpointMode:
-                                epoint.Mode = setEndpointMode.EndpointMode;
-                                break;
-
-                            case ERDM_Parameter.ENDPOINT_LABEL when message.Value is GetSetEndpointLabel setEndpointLabel:
-                                epoint.Lable = setEndpointLabel.EndpointLabel;
-                                break;
-
-                            case ERDM_Parameter.RDM_TRAFFIC_ENABLE when message.Value is GetSetEndpointRDMTrafficEnable setEndpointRDMTrafficEnable:
-                                epoint.RDMTraffic = setEndpointRDMTrafficEnable.RDMTrafficEnabled;
-                                break;
-
-                            case ERDM_Parameter.DISCOVERY_STATE when message.Value is SetDiscoveryStateRequest setDiscoveryState:
-                                epoint.DiscoveryState = setDiscoveryState.DiscoveryState;
-                                break;
-
-                            case ERDM_Parameter.BACKGROUND_DISCOVERY when message.Value is GetSetEndpointBackgroundDiscovery setBackgroundDiscovery:
-                                epoint.BackgroundDiscovery = setBackgroundDiscovery.BackgroundDiscovery;
-                                break;
-
-                            case ERDM_Parameter.ENDPOINT_TIMING when message.Value is SetEndpointTimingRequest setEndpointTiming:
-                                epoint.Timing = setEndpointTiming.TimingId;
-                                break;
-                        }
-
-                        return new RDMMessage()
-                        {
-                            SourceUID = message.DestUID,
-                            DestUID = message.SourceUID,
-                            Command = ERDM_Command.SET_COMMAND_RESPONSE,
-                            Parameter = message.Parameter
-                        };
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger?.LogError(ex);
-                    }
-                }
-                break;
-            case ERDM_Parameter.BINDING_CONTROL_FIELDS when message.Command is ERDM_Command.GET_COMMAND:
-                if (message.Value is null || message.Value is not GetBindingAndControlFieldsRequest getBindingAndControlFieldsRequest)
-                    return new RDMMessage(ERDM_NackReason.FORMAT_ERROR)
-                    {
-                        SourceUID = message.DestUID,
-                        DestUID = message.SourceUID,
-                        Command = ERDM_Command.GET_COMMAND_RESPONSE,
-                        Parameter = message.Parameter
-                    };
-                if (this.Endpoints.FirstOrDefault(ep => ep.EndpointId == getBindingAndControlFieldsRequest.EndpointId) is not Endpoint endpoint)
-                    return new RDMMessage(ERDM_NackReason.DATA_OUT_OF_RANGE)
-                    {
-                        SourceUID = message.DestUID,
-                        DestUID = message.SourceUID,
-                        Command = ERDM_Command.GET_COMMAND_RESPONSE,
-                        Parameter = message.Parameter
-                    };
-
-                GetBindingAndControlFieldsResponse payload = null;
-                if (endpoint.BindingControlFields.TryGetValue(getBindingAndControlFieldsRequest.UID, out Endpoint.BindingControlField bindingControlField))
-                    payload = new GetBindingAndControlFieldsResponse(endpoint.EndpointId, bindingControlField.Uid, bindingControlField.ControlField, bindingControlField.BindingUid);
-
-                payload ??= new GetBindingAndControlFieldsResponse(endpoint.EndpointId, getBindingAndControlFieldsRequest.UID, 0, new UID(0, 0));
-
-                return new RDMMessage()
-                {
-                    SourceUID = message.DestUID,
-                    DestUID = message.SourceUID,
-                    Command = ERDM_Command.GET_COMMAND_RESPONSE,
-                    Parameter = message.Parameter,
-                    ParameterData = Tools.ValueToData(payload)
-                };
-
-            case ERDM_Parameter.BACKGROUND_QUEUED_STATUS_POLICY when message.Command is ERDM_Command.SET_COMMAND:
-                if (message.Value is null || message.Value is not byte policyId)
-                    return new RDMMessage(ERDM_NackReason.FORMAT_ERROR)
-                    {
-                        SourceUID = message.DestUID,
-                        DestUID = message.SourceUID,
-                        Command = ERDM_Command.SET_COMMAND_RESPONSE,
-                        Parameter = message.Parameter
-                    };
-                if (policyId >= this.backgroundQueueStatusPolicyDescriptionDict.Count)
-                    return new RDMMessage(ERDM_NackReason.DATA_OUT_OF_RANGE)
-                    {
-                        SourceUID = message.DestUID,
-                        DestUID = message.SourceUID,
-                        Command = ERDM_Command.SET_COMMAND_RESPONSE,
-                        Parameter = message.Parameter
-                    };
-                try
-                {
-#if DEBUG
-                    if (message.SourceUID.Equals(new UID(0xeeee, 0xf0f0f0f0)))
-                        throw new System.Exception("Simulated hardware fault for testing purposes.");
-#endif
-                    this.BackgroundQueuedStatusPolicy = policyId;
-                    return new RDMMessage()
-                    {
-                        SourceUID = message.DestUID,
-                        DestUID = message.SourceUID,
-                        Command = ERDM_Command.SET_COMMAND_RESPONSE,
-                        Parameter = message.Parameter
-                    };
-
-
-                }
-                catch (Exception ex)
-                {
-                    Logger?.LogError(ex);
-                }
-                break;
-            default:
-                break;
-        }
-        return new RDMMessage(ERDM_NackReason.HARDWARE_FAULT)
-        {
-            SourceUID = message.DestUID,
-            DestUID = message.SourceUID,
-            Command = message.Command | ERDM_Command.RESPONSE,
-            Parameter = message.Parameter
-        };
-    }
     public override bool IsHandlingParameter(ERDM_Parameter parameter, ERDM_Command command)
     {
         switch (parameter)
         {
-            case ERDM_Parameter.IDENTIFY_ENDPOINT when command is ERDM_Command.SET_COMMAND:
-            case ERDM_Parameter.ENDPOINT_TO_UNIVERSE when command is ERDM_Command.SET_COMMAND:
-            case ERDM_Parameter.ENDPOINT_MODE when command is ERDM_Command.SET_COMMAND:
-            case ERDM_Parameter.ENDPOINT_LABEL when command is ERDM_Command.SET_COMMAND:
-            case ERDM_Parameter.RDM_TRAFFIC_ENABLE when command is ERDM_Command.SET_COMMAND:
-            case ERDM_Parameter.DISCOVERY_STATE when command is ERDM_Command.SET_COMMAND:
-            case ERDM_Parameter.BACKGROUND_DISCOVERY when command is ERDM_Command.SET_COMMAND:
-            case ERDM_Parameter.ENDPOINT_TIMING when command is ERDM_Command.SET_COMMAND:
             case ERDM_Parameter.BACKGROUND_QUEUED_STATUS_POLICY when command is ERDM_Command.SET_COMMAND:
             case ERDM_Parameter.BINDING_CONTROL_FIELDS when command is ERDM_Command.GET_COMMAND:
                 return true;
         }
+        if (command is ERDM_Command.SET_COMMAND && _settableEndpointParameters.Contains(parameter))
+            return true;
+        // a GET is answered from the stored values, the module only refuses an endpoint that does not exist (E1.37-7: NR_ENDPOINT_NUMBER_INVALID)
+        if (command is ERDM_Command.GET_COMMAND && _endpointParameters.Contains(parameter))
+            return true;
         return base.IsHandlingParameter(parameter, command);
     }
 
-
-    public async Task<bool> SetMode(ushort endpointId, ERDM_EndpointMode mode)
+    protected override RDMMessage handleRequest(RDMMessage message)
     {
-        if (await ParentRemoteDevice.SetParameter(ERDM_Parameter.ENDPOINT_MODE, new GetSetEndpointMode(endpointId, mode)))
+        switch (message.Command)
         {
-            ((RemoteEndpoint)Endpoints.FirstOrDefault(e => e.EndpointId == endpointId)).Mode = mode;
-            return true;
+            case ERDM_Command.GET_COMMAND when message.Parameter == ERDM_Parameter.BINDING_CONTROL_FIELDS:
+                return handleGetBindingControlFields(message);
+            case ERDM_Command.GET_COMMAND:
+                return handleGetOfAnEndpoint(message);
+            case ERDM_Command.SET_COMMAND when message.Parameter == ERDM_Parameter.BACKGROUND_QUEUED_STATUS_POLICY:
+                return handleSetBackgroundQueuedStatusPolicy(message);
+            case ERDM_Command.SET_COMMAND:
+                return handleSetOfAnEndpoint(message);
         }
-        return false;
-    }
-    public async Task<bool> SetDiscoveryState(ushort endpointId, ERDM_DiscoveryState discoveryState)
-    {
-        if (await ParentRemoteDevice.SetParameter(ERDM_Parameter.DISCOVERY_STATE, new SetDiscoveryStateRequest(endpointId, discoveryState)))
-        {
-            ((RemoteEndpoint)Endpoints.FirstOrDefault(e => e.EndpointId == endpointId)).DiscoveryState = discoveryState;
-            return true;
-        }
-        return false;
-    }
-    public async Task<bool> SetUniverse(ushort endpointId, ushort universe)
-    {
-        if (await ParentRemoteDevice.SetParameter(ERDM_Parameter.ENDPOINT_TO_UNIVERSE, new GetSetEndpointToUniverse(endpointId, universe)))
-        {
-            ((RemoteEndpoint)Endpoints.FirstOrDefault(e => e.EndpointId == endpointId)).Universe = universe;
-            return true;
-        }
-        return false;
-    }
-    public async Task<bool> SetRDMTraffic(ushort endpointId, bool rdmTraffic)
-    {
-        if (await ParentRemoteDevice.SetParameter(ERDM_Parameter.RDM_TRAFFIC_ENABLE, new GetSetEndpointRDMTrafficEnable(endpointId, rdmTraffic)))
-        {
-            ((RemoteEndpoint)Endpoints.FirstOrDefault(e => e.EndpointId == endpointId)).RDMTraffic = rdmTraffic;
-            return true;
-        }
-        return false;
-    }
-    public async Task<bool> SetIdentify(ushort endpointId, bool identify)
-    {
-        if (await ParentRemoteDevice.SetParameter(ERDM_Parameter.IDENTIFY_ENDPOINT, new GetSetIdentifyEndpoint(endpointId, identify)))
-        {
-            ((RemoteEndpoint)Endpoints.FirstOrDefault(e => e.EndpointId == endpointId)).Identify = identify;
-            return true;
-        }
-        return false;
-    }
-    public async Task<bool> SetBackgroundDiscovery(ushort endpointId, bool backgroundDiscovery)
-    {
-        if (await ParentRemoteDevice.SetParameter(ERDM_Parameter.BACKGROUND_DISCOVERY, new GetSetEndpointBackgroundDiscovery(endpointId, backgroundDiscovery)))
-        {
-            ((RemoteEndpoint)Endpoints.FirstOrDefault(e => e.EndpointId == endpointId)).BackgroundDiscovery = backgroundDiscovery;
-            return true;
-        }
-        return false;
-    }
-    public async Task<bool> SetTiming(ushort endpointId, byte timing)
-    {
-        if (await ParentRemoteDevice.SetParameter(ERDM_Parameter.ENDPOINT_TIMING, new SetEndpointTimingRequest(endpointId, timing)))
-        {
-            ((RemoteEndpoint)Endpoints.FirstOrDefault(e => e.EndpointId == endpointId)).Timing = timing;
-            return true;
-        }
-        return false;
-    }
-    /// <summary>ENDPOINT_LABEL (E1.37-7 6.2.4): the name of the endpoint, at most 32 characters (remote).</summary>
-    public async Task<bool> SetLabel(ushort endpointId, string label)
-    {
-        var request = new GetSetEndpointLabel(endpointId, label);
-        if (await ParentRemoteDevice.SetParameter(ERDM_Parameter.ENDPOINT_LABEL, request))
-        {
-            var endpoint = Endpoints.FirstOrDefault(e => e.EndpointId == endpointId);
-            endpoint?.Lable = request.EndpointLabel;
-            return true;
-        }
-        return false;
+        return null;
     }
 
     /// <summary>
-    /// BINDING_CONTROL_FIELDS (E1.37-7 6.4.1): the control field and the binding UID of a responder on an endpoint, as the device
+    /// GET of a per endpoint parameter: refuses what the stored values can not answer, <c>null</c> (answered by the device from the
+    /// stored values) otherwise.
+    /// </summary>
+    private RDMMessage handleGetOfAnEndpoint(RDMMessage message)
+    {
+        if (message.ParameterData is null || message.ParameterData.Length == 0)
+            return nack(message, ERDM_NackReason.FORMAT_ERROR);
+        // the Endpoint ID is the only field: a value the define does not allow (e.g. NULL_ENDPOINT) is no valid endpoint
+        if (!tryGetEndpointId(message.Value, out ushort endpointId) || !_endpoints.TryGetValue(endpointId, out Endpoint endpoint))
+            return nack(message, ERDM_NackReason.ENDPOINT_NUMBER_INVALID);
+
+        // E1.37-7 6.8 and 6.9: discovery is not available on an endpoint in Input Mode
+        if (message.Parameter is ERDM_Parameter.DISCOVERY_STATE or ERDM_Parameter.BACKGROUND_DISCOVERY && endpoint.Mode == ERDM_EndpointMode.INPUT)
+            return nack(message, ERDM_NackReason.INVALID_ENDPOINT_MODE);
+
+        return null;
+    }
+
+    private RDMMessage handleSetOfAnEndpoint(RDMMessage message)
+    {
+        object value = message.Value;
+        if (value is null || !tryGetEndpointId(value, out ushort endpointId))
+            return nack(message, ERDM_NackReason.FORMAT_ERROR);
+
+        Endpoint[] targets;
+        if (endpointId == BROADCAST_ENDPOINT)
+            targets = _endpoints.Values.ToArray();
+        else if (_endpoints.TryGetValue(endpointId, out Endpoint endpoint))
+            targets = new[] { endpoint };
+        else
+            return nack(message, ERDM_NackReason.ENDPOINT_NUMBER_INVALID);
+
+        switch (value)
+        {
+            // E1.37-7 6.4: 0 (unpatched) - 63999; 0xFFFF (Composite Universe) can not be set
+            case GetSetEndpointToUniverse universe when universe.Universe > MAX_UNIVERSE:
+                return nack(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
+            // E1.37-7 6.5: a mode that is not a valid action
+            case GetSetEndpointMode mode when !Enum.IsDefined(typeof(ERDM_EndpointMode), mode.EndpointMode):
+                return nack(message, ERDM_NackReason.ACTION_NOT_SUPPORTED);
+            // E1.37-7 6.10: the settings are numbered from 1 to the number of settings
+            case SetEndpointTimingRequest timing when !_timingDescriptions.ContainsKey(timing.TimingId):
+                return nack(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
+            // E1.37-7 6.8: DISCOVERY_INCOMPLETE or an out of range value
+            case SetDiscoveryStateRequest discovery when !isSettableDiscoveryState(discovery.DiscoveryState):
+                return nack(message, ERDM_NackReason.ACTION_NOT_SUPPORTED);
+        }
+
+        // E1.37-7 6.8 and 6.9: no discovery on an endpoint in Input Mode; to all endpoints only the ones it is available on
+        if (value is SetDiscoveryStateRequest or GetSetEndpointBackgroundDiscovery)
+        {
+            if (endpointId != BROADCAST_ENDPOINT && targets[0].Mode == ERDM_EndpointMode.INPUT)
+                return nack(message, ERDM_NackReason.INVALID_ENDPOINT_MODE);
+            targets = targets.Where(ep => ep.Mode != ERDM_EndpointMode.INPUT).ToArray();
+        }
+
+#if DEBUG
+        if (message.SourceUID.Equals(new UID(0xeeee, 0xf0f0f0f0)))
+            throw new System.Exception("Simulated hardware fault for testing purposes.");
+#endif
+        foreach (var target in targets)
+            apply(target, value);
+
+        // the answer holds the Endpoint ID of the request
+        return new RDMMessage()
+        {
+            SourceUID = message.DestUID,
+            DestUID = message.SourceUID,
+            Command = ERDM_Command.SET_COMMAND_RESPONSE,
+            Parameter = message.Parameter,
+            ParameterData = Tools.ValueToData(endpointId)
+        };
+    }
+
+    private static bool isSettableDiscoveryState(ERDM_DiscoveryState state)
+    {
+        switch (state)
+        {
+            case ERDM_DiscoveryState.INCREMENTAL:
+            case ERDM_DiscoveryState.FULL:
+            case ERDM_DiscoveryState.NOT_ACTIVE:
+                return true;
+        }
+        // E1.37-7 Table A-2: manufacturer specific states
+        return (byte)state >= 0x80 && (byte)state <= 0xDF;
+    }
+
+    private static void apply(Endpoint endpoint, object value)
+    {
+        switch (value)
+        {
+            case GetSetIdentifyEndpoint identify:
+                endpoint.Identify = identify.IdentifyState;
+                break;
+            case GetSetEndpointToUniverse universe:
+                endpoint.Universe = universe.Universe;
+                break;
+            case GetSetEndpointMode mode:
+                endpoint.Mode = mode.EndpointMode;
+                break;
+            case GetSetEndpointLabel label:
+                endpoint.Lable = label.EndpointLabel;
+                break;
+            case GetSetEndpointRDMTrafficEnable traffic:
+                endpoint.RDMTraffic = traffic.RDMTrafficEnabled;
+                break;
+            case SetDiscoveryStateRequest discovery:
+                endpoint.RunDiscovery(discovery.DiscoveryState, MAX_DEVICE_COUNT);
+                break;
+            case GetSetEndpointBackgroundDiscovery background:
+                endpoint.BackgroundDiscovery = background.BackgroundDiscovery;
+                break;
+            case SetEndpointTimingRequest timing:
+                endpoint.Timing = timing.TimingId;
+                break;
+        }
+    }
+
+    private RDMMessage handleGetBindingControlFields(RDMMessage message)
+    {
+        if (message.Value is not GetBindingAndControlFieldsRequest request)
+            return nack(message, ERDM_NackReason.FORMAT_ERROR);
+        if (!_endpoints.TryGetValue(request.EndpointId, out Endpoint endpoint))
+            return nack(message, ERDM_NackReason.ENDPOINT_NUMBER_INVALID);
+        // E1.37-7 6.14: a UID that does not exist for that endpoint
+        if (!endpoint.KnowsResponder(request.UID))
+            return nack(message, ERDM_NackReason.UNKNOWN_UID);
+
+        GetBindingAndControlFieldsResponse payload;
+        if (endpoint.BindingControlFields.TryGetValue(request.UID, out Endpoint.BindingControlField bindingControlField))
+            payload = new GetBindingAndControlFieldsResponse(endpoint.EndpointId, bindingControlField.Uid, bindingControlField.ControlField, bindingControlField.BindingUid);
+        else // a responder on the endpoint without control fields: none set, no Binding UID (all zeros)
+            payload = new GetBindingAndControlFieldsResponse(endpoint.EndpointId, request.UID, 0, new UID(0, 0));
+
+        return new RDMMessage()
+        {
+            SourceUID = message.DestUID,
+            DestUID = message.SourceUID,
+            Command = ERDM_Command.GET_COMMAND_RESPONSE,
+            Parameter = message.Parameter,
+            ParameterData = Tools.ValueToData(payload)
+        };
+    }
+
+    private RDMMessage handleSetBackgroundQueuedStatusPolicy(RDMMessage message)
+    {
+        if (message.Value is not byte policyId)
+            return nack(message, ERDM_NackReason.FORMAT_ERROR);
+        // E1.37-7 7.1: the policies are numbered from 0
+        if (policyId >= this._backgroundQueuedStatusPolicyDescriptions.Count)
+            return nack(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
+#if DEBUG
+        if (message.SourceUID.Equals(new UID(0xeeee, 0xf0f0f0f0)))
+            throw new System.Exception("Simulated hardware fault for testing purposes.");
+#endif
+        this.BackgroundQueuedStatusPolicy = policyId;
+        return new RDMMessage()
+        {
+            SourceUID = message.DestUID,
+            DestUID = message.SourceUID,
+            Command = ERDM_Command.SET_COMMAND_RESPONSE,
+            Parameter = message.Parameter
+        };
+    }
+
+    private static RDMMessage nack(RDMMessage request, ERDM_NackReason reason)
+        => new RDMMessage(reason)
+        {
+            SourceUID = request.DestUID,
+            DestUID = request.SourceUID,
+            Command = request.Command | ERDM_Command.RESPONSE,
+            Parameter = request.Parameter
+        };
+
+    /// <summary>The Endpoint ID of a request or an answer of the endpoint parameters.</summary>
+    private static bool tryGetEndpointId(object value, out ushort endpointId)
+    {
+        switch (value)
+        {
+            case ushort id: endpointId = id; return true;
+            case GetSetIdentifyEndpoint v: endpointId = v.EndpointId; return true;
+            case GetSetEndpointToUniverse v: endpointId = v.EndpointId; return true;
+            case GetSetEndpointMode v: endpointId = v.EndpointId; return true;
+            case GetSetEndpointLabel v: endpointId = v.EndpointId; return true;
+            case GetSetEndpointRDMTrafficEnable v: endpointId = v.EndpointId; return true;
+            case SetDiscoveryStateRequest v: endpointId = v.EndpointId; return true;
+            case GetDiscoveryStateResponse v: endpointId = v.EndpointId; return true;
+            case GetSetEndpointBackgroundDiscovery v: endpointId = v.EndpointId; return true;
+            case SetEndpointTimingRequest v: endpointId = v.EndpointId; return true;
+            case GetEndpointTimingResponse v: endpointId = v.EndpointId; return true;
+            case GetEndpointRespondersResponse v: endpointId = v.EndpointId; return true;
+            case GetEndpointResponderListChangeResponse v: endpointId = v.EndpointId; return true;
+        }
+        endpointId = 0;
+        return false;
+    }
+
+    #endregion
+
+    #region Remote device (controller)
+
+    protected override void ParameterChanged(ERDM_Parameter parameter, object newValue, object index)
+    {
+        // the generated device: the endpoints are the source of its values, there is nothing to follow
+        if (ParentRemoteDevice is null || newValue is null)
+            return;
+        // reported before the constructor has run to its end: the constructor takes the values the device has
+        if (_timingDescriptions is null || _backgroundQueuedStatusPolicyDescriptions is null)
+            return;
+
+        if (newValue is ConcurrentDictionary<object, object> dict)
+        {
+            if (index is null)
+            {
+                // all values of an indexed parameter at once (e.g. the descriptions the device model already knew)
+                foreach (var pair in dict)
+                    ParameterChanged(parameter, pair.Value, pair.Key);
+                return;
+            }
+            if (!dict.TryGetValue(index, out newValue) || newValue is null)
+                return;
+        }
+
+        switch (parameter)
+        {
+            case ERDM_Parameter.ENDPOINT_LIST when newValue is GetEndpointListResponse list:
+                updateRemoteEndpointList(list);
+                return;
+
+            case ERDM_Parameter.ENDPOINT_LIST_CHANGE when newValue is uint listChangeNumber:
+                ListChanged = listChangeNumber;
+                // E1.37-7 6.2: a changed number means a changed list
+                if (!ParentRemoteDevice.TryGetParameterValue(ERDM_Parameter.ENDPOINT_LIST, out object cachedList)
+                    || cachedList is not GetEndpointListResponse known || known.ListChangedNumber != listChangeNumber)
+                    ParentRemoteDevice.RefreshSoon(ERDM_Parameter.ENDPOINT_LIST);
+                return;
+
+            case ERDM_Parameter.BACKGROUND_QUEUED_STATUS_POLICY when newValue is GetBackgroundQueuedStatusPolicyResponse policy:
+                setRemoteBackgroundQueuedStatusPolicy(policy.PolicyId);
+                return;
+
+            case ERDM_Parameter.ENDPOINT_TIMING_DESCRIPTION when newValue is GetEndpointTimingDescriptionResponse timingDescription:
+                if (setDescription(_timingDescriptions, timingDescription.TimingId, timingDescription.Description))
+                    OnPropertyChanged(nameof(TimingDescriptions));
+                return;
+
+            case ERDM_Parameter.BACKGROUND_QUEUED_STATUS_POLICY_DESCRIPTION when newValue is GetBackgroundQueuedStatusPolicyDescriptionResponse policyDescription:
+                if (setDescription(_backgroundQueuedStatusPolicyDescriptions, policyDescription.PolicyId, policyDescription.Description))
+                    OnPropertyChanged(nameof(BackgroundQueuedStatusPolicyDescriptions));
+                return;
+        }
+
+        if (tryGetEndpointId(newValue, out ushort endpointId) && _endpoints.TryGetValue(endpointId, out Endpoint endpoint) && endpoint is RemoteEndpoint remoteEndpoint)
+            applyToRemoteEndpoint(remoteEndpoint, parameter, newValue);
+    }
+
+    private void applyToRemoteEndpoint(RemoteEndpoint endpoint, ERDM_Parameter parameter, object value)
+    {
+        switch (parameter)
+        {
+            case ERDM_Parameter.IDENTIFY_ENDPOINT when value is GetSetIdentifyEndpoint identify:
+                endpoint.Identify = identify.IdentifyState;
+                break;
+
+            case ERDM_Parameter.ENDPOINT_TO_UNIVERSE when value is GetSetEndpointToUniverse universe:
+                endpoint.Universe = universe.Universe;
+                break;
+
+            case ERDM_Parameter.ENDPOINT_MODE when value is GetSetEndpointMode mode:
+                endpoint.Mode = mode.EndpointMode;
+                break;
+
+            case ERDM_Parameter.ENDPOINT_LABEL when value is GetSetEndpointLabel label:
+                endpoint.Lable = label.EndpointLabel;
+                break;
+
+            case ERDM_Parameter.RDM_TRAFFIC_ENABLE when value is GetSetEndpointRDMTrafficEnable traffic:
+                endpoint.RDMTraffic = traffic.RDMTrafficEnabled;
+                break;
+
+            case ERDM_Parameter.DISCOVERY_STATE when value is GetDiscoveryStateResponse discovery:
+                endpoint.DiscoveryStateCount = discovery.DeviceCount;
+                endpoint.DiscoveryState = discovery.DiscoveryState;
+                break;
+
+            case ERDM_Parameter.BACKGROUND_DISCOVERY when value is GetSetEndpointBackgroundDiscovery background:
+                endpoint.BackgroundDiscovery = background.BackgroundDiscovery;
+                break;
+
+            case ERDM_Parameter.ENDPOINT_TIMING when value is GetEndpointTimingResponse timing:
+                endpoint.Timing = timing.TimingId;
+                break;
+
+            case ERDM_Parameter.ENDPOINT_RESPONDERS when value is GetEndpointRespondersResponse responders:
+                endpoint.Responders = responders.UIDs ?? Array.Empty<UID>();
+                endpoint.ResponderListChanged = responders.ListChangedNumber;
+                break;
+
+            case ERDM_Parameter.ENDPOINT_RESPONDER_LIST_CHANGE when value is GetEndpointResponderListChangeResponse change:
+                endpoint.ResponderListChanged = change.ListChangeNumber;
+                // E1.37-7 6.13: a changed number means a changed list of responders
+                if (ParentRemoteDevice.TryGetParameterValue(ERDM_Parameter.ENDPOINT_RESPONDERS, out object cached)
+                    && cached is ConcurrentDictionary<object, object> cachedResponders
+                    && cachedResponders.TryGetValue(endpoint.EndpointId, out object known)
+                    && known is GetEndpointRespondersResponse knownResponders
+                    && knownResponders.ListChangedNumber != change.ListChangeNumber)
+                    ParentRemoteDevice.RefreshSoon(ERDM_Parameter.ENDPOINT_RESPONDERS);
+                break;
+        }
+    }
+
+    private void updateRemoteEndpointList(GetEndpointListResponse list)
+    {
+        var endpoints = list.Endpoints ?? Array.Empty<EndpointDescriptor>();
+        var ids = new HashSet<ushort>(endpoints.Select(ep => ep.EndpointId));
+        bool changed = false;
+        bool added = false;
+        foreach (EndpointDescriptor endpointDescriptor in endpoints)
+        {
+            if (_endpoints.ContainsKey(endpointDescriptor.EndpointId))
+                continue;
+            var endpoint = new RemoteEndpoint(this, endpointDescriptor.EndpointId, endpointDescriptor.EndpointType);
+            if (!_endpoints.TryAdd(endpoint.EndpointId, endpoint))
+                continue;
+            applyCachedValues(endpoint);
+            changed = added = true;
+        }
+        // E1.37-7 6.1: the list holds the endpoints that exist on the device
+        foreach (ushort endpointId in _endpoints.Keys)
+            if (!ids.Contains(endpointId) && _endpoints.TryRemove(endpointId, out _))
+                changed = true;
+
+        ListChanged = list.ListChangedNumber;
+        if (changed)
+            OnPropertyChanged(nameof(Endpoints));
+
+        // an endpoint the device added later: its values are read now, not with the next regular update
+        if (added && remoteEndpointListKnown)
+        {
+            var parameters = _endpointParameters.Where(IsSupportedByDevice).ToArray();
+            if (parameters.Length != 0)
+                ParentRemoteDevice.RefreshSoon(parameters);
+        }
+        remoteEndpointListKnown = true;
+    }
+
+    /// <summary>The values the device already reported of an endpoint that was not in the list until now.</summary>
+    private void applyCachedValues(RemoteEndpoint endpoint)
+    {
+        foreach (var parameter in _endpointParameters)
+        {
+            if (ParentRemoteDevice.TryGetParameterValue(parameter, out object value)
+                && value is ConcurrentDictionary<object, object> dict
+                && dict.TryGetValue(endpoint.EndpointId, out object endpointValue)
+                && endpointValue is not null)
+                applyToRemoteEndpoint(endpoint, parameter, endpointValue);
+        }
+    }
+
+    private static bool setDescription(IDictionary<byte, string> descriptions, byte id, string description)
+    {
+        if (descriptions.TryGetValue(id, out string known) && string.Equals(known, description))
+            return false;
+        descriptions[id] = description;
+        return true;
+    }
+
+    private void setRemoteBackgroundQueuedStatusPolicy(byte policy)
+    {
+        if (_backgroundQueuedStatusPolicy == policy)
+            return;
+        _backgroundQueuedStatusPolicy = policy;
+        OnPropertyChanged(nameof(BackgroundQueuedStatusPolicy));
+    }
+
+    /// <summary>
+    /// SETs <paramref name="request"/> and, if the device acknowledges it, applies it to the endpoint (to all endpoints with
+    /// <see cref="BROADCAST_ENDPOINT"/>). An endpoint the controller does not know is left as it is.
+    /// </summary>
+    private async Task<bool> setRemote(ERDM_Parameter parameter, object request, ushort endpointId, Action<RemoteEndpoint> apply)
+    {
+        if (ParentRemoteDevice is null)
+            return false;
+        if (!await ParentRemoteDevice.SetParameter(parameter, request))
+            return false;
+
+        IEnumerable<Endpoint> targets;
+        if (endpointId == BROADCAST_ENDPOINT)
+            targets = _endpoints.Values;
+        else if (_endpoints.TryGetValue(endpointId, out Endpoint endpoint))
+            targets = new[] { endpoint };
+        else
+            targets = Array.Empty<Endpoint>();
+
+        foreach (var target in targets.OfType<RemoteEndpoint>())
+            apply(target);
+        return true;
+    }
+
+    public Task<bool> SetMode(ushort endpointId, ERDM_EndpointMode mode)
+        => setRemote(ERDM_Parameter.ENDPOINT_MODE, new GetSetEndpointMode(endpointId, mode), endpointId, ep => ep.Mode = mode);
+
+    public async Task<bool> SetDiscoveryState(ushort endpointId, ERDM_DiscoveryState discoveryState)
+    {
+        if (!await setRemote(ERDM_Parameter.DISCOVERY_STATE, new SetDiscoveryStateRequest(endpointId, discoveryState), endpointId, ep => ep.DiscoveryState = discoveryState))
+            return false;
+        // the device runs the discovery: its state, its count and the responders it found are read again
+        var parameters = new[] { ERDM_Parameter.DISCOVERY_STATE, ERDM_Parameter.ENDPOINT_RESPONDER_LIST_CHANGE, ERDM_Parameter.ENDPOINT_RESPONDERS }
+            .Where(IsSupportedByDevice).ToArray();
+        if (parameters.Length != 0)
+            ParentRemoteDevice.RefreshSoon(parameters);
+        return true;
+    }
+
+    public Task<bool> SetUniverse(ushort endpointId, ushort universe)
+        => setRemote(ERDM_Parameter.ENDPOINT_TO_UNIVERSE, new GetSetEndpointToUniverse(endpointId, universe), endpointId, ep => ep.Universe = universe);
+
+    public Task<bool> SetRDMTraffic(ushort endpointId, bool rdmTraffic)
+        => setRemote(ERDM_Parameter.RDM_TRAFFIC_ENABLE, new GetSetEndpointRDMTrafficEnable(endpointId, rdmTraffic), endpointId, ep => ep.RDMTraffic = rdmTraffic);
+
+    public Task<bool> SetIdentify(ushort endpointId, bool identify)
+        => setRemote(ERDM_Parameter.IDENTIFY_ENDPOINT, new GetSetIdentifyEndpoint(endpointId, identify), endpointId, ep => ep.Identify = identify);
+
+    public Task<bool> SetBackgroundDiscovery(ushort endpointId, bool backgroundDiscovery)
+        => setRemote(ERDM_Parameter.BACKGROUND_DISCOVERY, new GetSetEndpointBackgroundDiscovery(endpointId, backgroundDiscovery), endpointId, ep => ep.BackgroundDiscovery = backgroundDiscovery);
+
+    public Task<bool> SetTiming(ushort endpointId, byte timing)
+        => setRemote(ERDM_Parameter.ENDPOINT_TIMING, new SetEndpointTimingRequest(endpointId, timing), endpointId, ep => ep.Timing = timing);
+
+    /// <summary>ENDPOINT_LABEL (E1.37-7 6.6): the name of the endpoint, at most 32 characters (remote).</summary>
+    public Task<bool> SetLabel(ushort endpointId, string label)
+    {
+        var request = new GetSetEndpointLabel(endpointId, label);
+        return setRemote(ERDM_Parameter.ENDPOINT_LABEL, request, endpointId, ep => ep.Lable = request.EndpointLabel);
+    }
+
+    /// <summary>Sets the mode of all endpoints of the device (BROADCAST_ENDPOINT).</summary>
+    public Task<bool> SetModeOfAll(ERDM_EndpointMode mode) => SetMode(BROADCAST_ENDPOINT, mode);
+    /// <summary>Starts or stops the discovery on all endpoints of the device that are not in Input Mode (BROADCAST_ENDPOINT).</summary>
+    public Task<bool> SetDiscoveryStateOfAll(ERDM_DiscoveryState discoveryState) => SetDiscoveryState(BROADCAST_ENDPOINT, discoveryState);
+    /// <summary>Patches all endpoints of the device to <paramref name="universe"/> (BROADCAST_ENDPOINT).</summary>
+    public Task<bool> SetUniverseOfAll(ushort universe) => SetUniverse(BROADCAST_ENDPOINT, universe);
+    /// <summary>Enables or disables RDM traffic on all endpoints of the device (BROADCAST_ENDPOINT).</summary>
+    public Task<bool> SetRDMTrafficOfAll(bool rdmTraffic) => SetRDMTraffic(BROADCAST_ENDPOINT, rdmTraffic);
+    /// <summary>Identifies all endpoints of the device (BROADCAST_ENDPOINT).</summary>
+    public Task<bool> SetIdentifyOfAll(bool identify) => SetIdentify(BROADCAST_ENDPOINT, identify);
+    /// <summary>Enables or disables background discovery on all endpoints of the device that are not in Input Mode (BROADCAST_ENDPOINT).</summary>
+    public Task<bool> SetBackgroundDiscoveryOfAll(bool backgroundDiscovery) => SetBackgroundDiscovery(BROADCAST_ENDPOINT, backgroundDiscovery);
+    /// <summary>Sets the timing of all endpoints of the device (BROADCAST_ENDPOINT).</summary>
+    public Task<bool> SetTimingOfAll(byte timing) => SetTiming(BROADCAST_ENDPOINT, timing);
+    /// <summary>Sets the label of all endpoints of the device (BROADCAST_ENDPOINT).</summary>
+    public Task<bool> SetLabelOfAll(string label) => SetLabel(BROADCAST_ENDPOINT, label);
+
+    /// <summary>
+    /// BINDING_CONTROL_FIELDS (E1.37-7 6.14): the control field and the binding UID of a responder on an endpoint, as the device
     /// learned them in discovery (remote). Asked when needed, not kept: there is one answer per responder. <c>null</c> if the device
     /// does not answer.
     /// </summary>
@@ -768,12 +853,21 @@ public sealed class EndpointsModule : AbstractParameterIDModule
 
     public async Task<bool> SetBackgroundQueuedStatusPolicy(byte backgroundQueuedStatusPolicy)
     {
+        if (ParentRemoteDevice is null)
+            return false;
         if (await ParentRemoteDevice.SetParameter(ERDM_Parameter.BACKGROUND_QUEUED_STATUS_POLICY, backgroundQueuedStatusPolicy))
         {
-            this._backgroundQueuedStatusPolicy = backgroundQueuedStatusPolicy;
-            OnPropertyChanged(nameof(BackgroundQueuedStatusPolicy));
+            setRemoteBackgroundQueuedStatusPolicy(backgroundQueuedStatusPolicy);
             return true;
         }
         return false;
+    }
+
+    #endregion
+
+    protected override void OnDispose()
+    {
+        foreach (var endpoint in _endpoints.Values)
+            endpoint.PropertyChanged -= Endpoint_PropertyChanged;
     }
 }

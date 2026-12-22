@@ -29,7 +29,7 @@ public class GetBackgroundQueuedStatusPolicyDescriptionResponse : AbstractRDMPay
     [DataTreeObjectProperty("description", 1, "")]
     public string Description { get; private set; }
 
-    public object MinIndex => (byte)1;
+    public object MinIndex => (byte)0; // E1.37-7 7.1: the policies are numbered from 0
     public object Index => PolicyId;
 
     public const int PDL_MIN = 0x01;

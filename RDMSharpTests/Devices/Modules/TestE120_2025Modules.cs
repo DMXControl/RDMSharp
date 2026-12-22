@@ -78,8 +78,9 @@ public class TestE120_2025Modules
         answer = request(ERDM_Parameter.NACK_DESCRIPTION, new byte[] { 0x80, 0x02 });
         Assert.That(answer.NackReason, Is.EqualTo(ERDM_NackReason.DATA_OUT_OF_RANGE), "a manufacturer reason without a text");
 
+        // E1.20-2025 10.4.6: only manufacturer reasons (0x8000 - 0xFFFF) are described
         answer = request(ERDM_Parameter.NACK_DESCRIPTION, new byte[] { 0x00, 0x00 });
-        Assert.That(((RDMNackDescription)answer.Value).Description, Is.EqualTo(nameof(ERDM_NackReason.UNKNOWN_PID)));
+        Assert.That(answer.NackReason, Is.EqualTo(ERDM_NackReason.DATA_OUT_OF_RANGE), "a reason of the standard");
     }
 
     [Test]

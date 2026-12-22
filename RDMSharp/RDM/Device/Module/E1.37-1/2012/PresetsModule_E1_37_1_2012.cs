@@ -66,20 +66,28 @@ public class PresetsModule_E1_37_1_2012 : PresetsModule
         }
         set
         {
-            if (value is null)
+            if (value is not ERDM_MergeMode mode)
                 return;
 
             // compare with the stored value of the device, the field is outdated after a SET by RDM
-            if (initialized)
-                if (Object.Equals(CurrentMergeMode, value))
+            if (initialized || ParentRemoteDevice is not null)
+                if (Object.Equals(CurrentMergeMode, mode))
                     return;
 
-            currentMergeMode = value.Value;
-            initialized = true;
-            ParentGeneratedDevice?.setParameterValue(ERDM_Parameter.PRESET_MERGEMODE, value);
-
             if (ParentRemoteDevice is not null)
-                _ = SetCurrentMergeMode(value.Value);
+            {
+                // the value changes once the device accepted it; a rejected SET lets a view show the value again
+                RunSafe(async () =>
+                {
+                    if (!await SetCurrentMergeMode(mode))
+                        OnPropertyChanged(nameof(CurrentMergeMode));
+                });
+                return;
+            }
+
+            currentMergeMode = mode;
+            initialized = true;
+            ParentGeneratedDevice?.setParameterValue(ERDM_Parameter.PRESET_MERGEMODE, mode);
         }
     }
 
@@ -119,9 +127,26 @@ public class PresetsModule_E1_37_1_2012 : PresetsModule
             OnPropertyChanged(nameof(PresetStatuses));
     }
 
+    /// <summary>Sets the merge mode; on a remote device <c>true</c> when the device accepted it.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The merge mode is none of E1.37-1 Table A-3.</exception>
     public async Task<bool> SetCurrentMergeMode(ERDM_MergeMode mergeMode)
     {
-        return await ParentRemoteDevice.SetParameter(ERDM_Parameter.PRESET_MERGEMODE, mergeMode);
+        if (!Enum.IsDefined(typeof(ERDM_MergeMode), mergeMode))
+            throw new ArgumentOutOfRangeException(nameof(mergeMode), $"Unknown merge mode: {mergeMode}");
+
+        if (ParentRemoteDevice is not null)
+        {
+            if (!await ParentRemoteDevice.SetParameter(ERDM_Parameter.PRESET_MERGEMODE, mergeMode))
+                return false;
+            currentMergeMode = mergeMode;
+            initialized = true;
+            return true;
+        }
+
+        currentMergeMode = mergeMode;
+        initialized = true;
+        ParentGeneratedDevice?.setParameterValue(ERDM_Parameter.PRESET_MERGEMODE, mergeMode);
+        return true;
     }
 
     public override bool IsHandlingParameter(ERDM_Parameter parameter, ERDM_Command command)

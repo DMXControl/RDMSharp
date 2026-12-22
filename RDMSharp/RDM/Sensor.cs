@@ -336,9 +336,14 @@ public class Sensor : INotifyPropertyChanged, IEquatable<Sensor>
     }
     internal void ResetValues()
     {
-        LowestValue = PresentValue;
-        HighestValue = PresentValue;
-        RecordedValue = PresentValue;
+        // E1.20 10.7.2: only the values the sensor supports are reset, the others stay 0
+        if (LowestHighestValueSupported)
+        {
+            LowestValue = PresentValue;
+            HighestValue = PresentValue;
+        }
+        if (RecordedValueSupported)
+            RecordedValue = PresentValue;
     }
 
     public string GetFormatedString()

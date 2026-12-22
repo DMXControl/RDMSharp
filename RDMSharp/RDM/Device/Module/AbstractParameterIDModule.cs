@@ -50,6 +50,36 @@ public abstract class AbstractParameterIDModule : IParameterIDModule, IDisposabl
     {
         this._name = name;
         this._supportedParameters = supportedParameters;
+        _observesOtherParameters = overridesObservedParameters(GetType());
+    }
+
+    /// <summary>
+    /// The parameters whose values the module gets in <see cref="ParameterChanged"/>: its own by default. A module that reacts to
+    /// another parameter of the device (e.g. the slots to DMX_PERSONALITY) adds it here, so it also gets the first value of it and the
+    /// value the device already had (<see cref="ApplyCachedValues"/>).
+    /// </summary>
+    /// <remarks>
+    /// As long as a module does not override this, it still gets every changed value of the device (as before), only added values are
+    /// limited to its own parameters. Once it overrides it, both are limited to the parameters given here.
+    /// </remarks>
+    protected virtual IEnumerable<ERDM_Parameter> ObservedParameters => SupportedParameters;
+
+    private readonly bool _observesOtherParameters;
+    private IReadOnlySet<ERDM_Parameter> _observedParameters;
+    private IReadOnlySet<ERDM_Parameter> observedParameters => _observedParameters ??= new HashSet<ERDM_Parameter>(ObservedParameters ?? SupportedParameters ?? Array.Empty<ERDM_Parameter>());
+
+    private static readonly ConcurrentDictionary<Type, bool> observedOverrides = new ConcurrentDictionary<Type, bool>();
+    private static bool overridesObservedParameters(Type type)
+        => observedOverrides.GetOrAdd(type, t =>
+            t.GetProperty(nameof(ObservedParameters), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)
+                ?.GetMethod?.DeclaringType != typeof(AbstractParameterIDModule));
+
+    /// <summary>
+    /// SET FACTORY_DEFAULTS (E1.20 10.5.6) on a generated device: the module sets its user settings back to the values it was built with.
+    /// Nothing by default; the simple modules set their initial value again.
+    /// </summary>
+    protected internal virtual void RestoreFactoryDefault()
+    {
     }
     protected AbstractParameterIDModule(AbstractRemoteRDMDevice remoteDevice, string name, params ERDM_Parameter[] supportedParameters) : this(name, supportedParameters)
     {
@@ -120,7 +150,7 @@ public abstract class AbstractParameterIDModule : IParameterIDModule, IDisposabl
     {
         if (ParentRemoteDevice is null || IsDisposed)
             return;
-        foreach (var parameter in SupportedParameters)
+        foreach (var parameter in observedParameters)
         {
             if (!ParentRemoteDevice.ParameterValues.TryGetValue(parameter, out object value))
                 continue;
@@ -141,13 +171,16 @@ public abstract class AbstractParameterIDModule : IParameterIDModule, IDisposabl
 
     private void Device_ParameterValueAdded(object sender, AbstractRDMCache.ParameterValueAddedEventArgs e)
     {
-        if (!this.SupportedParameters.Contains(e.Parameter))
+        if (!observedParameters.Contains(e.Parameter))
             return;
 
         ParameterChanged(e.Parameter, e.Value, e.Index);
     }
     private void Device_ParameterValueChanged(object sender, AbstractRDMCache.ParameterValueChangedEventArgs e)
     {
+        if (_observesOtherParameters && !observedParameters.Contains(e.Parameter))
+            return;
+
         ParameterChanged(e.Parameter, e.NewValue, e.Index);
     }
     protected virtual void ParameterChanged(ERDM_Parameter parameter, object newValue, object index)

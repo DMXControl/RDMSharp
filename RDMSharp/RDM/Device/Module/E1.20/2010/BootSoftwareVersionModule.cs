@@ -20,7 +20,7 @@ public sealed class BootSoftwareVersionModule : AbstractParameterIDModule
         {
             if (ParentDevice is null)
                 return _bootSoftwareVersionId;
-            if (ParentDevice.GetAllParameterValues().TryGetValue(ERDM_Parameter.BOOT_SOFTWARE_VERSION_ID, out object res))
+            if (ParentDevice.TryGetParameterValue(ERDM_Parameter.BOOT_SOFTWARE_VERSION_ID, out object res))
                 return (uint)res;
             return _bootSoftwareVersionId;
         }
@@ -36,7 +36,7 @@ public sealed class BootSoftwareVersionModule : AbstractParameterIDModule
         {
             if (ParentDevice is null)
                 return _bootSoftwareVersionLabel;
-            if (ParentDevice.GetAllParameterValues().TryGetValue(ERDM_Parameter.BOOT_SOFTWARE_VERSION_LABEL, out object res))
+            if (ParentDevice.TryGetParameterValue(ERDM_Parameter.BOOT_SOFTWARE_VERSION_LABEL, out object res))
                 return (string)res;
             return _bootSoftwareVersionLabel;
         }

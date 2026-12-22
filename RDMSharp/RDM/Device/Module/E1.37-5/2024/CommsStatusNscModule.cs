@@ -31,7 +31,7 @@ public sealed class CommsStatusNscModule : AbstractParameterIDModule
     {
         get
         {
-            if (ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.COMMS_STATUS_NSC, out object value) == true && value is GetCommunicationStatusNullStartCodeResponse status)
+            if (ParentDevice?.TryGetParameterValue(ERDM_Parameter.COMMS_STATUS_NSC, out object value) == true && value is GetCommunicationStatusNullStartCodeResponse status)
                 return status;
             return ParentRemoteDevice is null ? _status : null;
         }
@@ -117,8 +117,18 @@ public sealed class CommsStatusNscModule : AbstractParameterIDModule
     /// A generated device received a DMX packet of <paramref name="slotCount"/> slots whose slots add up to
     /// <paramref name="additiveChecksum"/>.
     /// </summary>
-    public void CountPacket(ushort slotCount, uint additiveChecksum)
+    public void CountPacket(ushort slotCount, uint additiveChecksum) => CountPacket((int)slotCount, additiveChecksum);
+
+    /// <summary>The highest slot count reported: a longer packet counts as 65534 (E1.37-5 4.9).</summary>
+    public const ushort MaxSlotCount = 0xFFFE;
+
+    /// <summary>
+    /// A generated device received a DMX packet of <paramref name="slotCount"/> slots (any length, above <see cref="MaxSlotCount"/>
+    /// reported as <see cref="MaxSlotCount"/>) whose slots add up to <paramref name="additiveChecksum"/>.
+    /// </summary>
+    public void CountPacket(int slotCount, uint additiveChecksum)
     {
+        ushort slots = (ushort)Math.Clamp(slotCount, 0, MaxSlotCount);
         lock (sync)
         {
             var s = _status;
@@ -127,9 +137,9 @@ public sealed class CommsStatusNscModule : AbstractParameterIDModule
             set(new GetCommunicationStatusNullStartCodeResponse(
                 s.AdditiveChecksumOfMostRecentPacket is null ? null : additiveChecksum,
                 next(s.PacketCount),
-                s.MostRecentSlotCount is null ? null : slotCount,
-                s.MinimumSlotCount is ushort min ? (first ? slotCount : Math.Min(min, slotCount)) : null,
-                s.MaximumSlotCount is ushort max ? (first ? slotCount : Math.Max(max, slotCount)) : null,
+                s.MostRecentSlotCount is null ? null : slots,
+                s.MinimumSlotCount is ushort min ? (first ? slots : Math.Min(min, slots)) : null,
+                s.MaximumSlotCount is ushort max ? (first ? slots : Math.Max(max, slots)) : null,
                 s.NumberOfPacketsWithAnError));
         }
     }

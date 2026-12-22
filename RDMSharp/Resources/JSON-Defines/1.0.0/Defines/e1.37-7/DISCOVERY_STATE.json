@@ -32,13 +32,15 @@
       "name": "discovery_state",
       "type": "uint8",
       "ranges": [
-        { "minimum": 0, "maximum": 223 }
+        { "minimum": 0, "maximum": 2 },
+        { "minimum": 4, "maximum": 4 },
+        { "minimum": 128, "maximum": 223 }
       ],
       "labels": [
         { "name": "INCOMPLETE", "value": 0 },
         { "name": "INCREMENTAL", "value": 1 },
         { "name": "FULL", "value": 2 },
-        { "name": "NOT_ACTIVE", "value": 3 }
+        { "name": "NOT_ACTIVE", "value": 4 }
       ]
     }
   ],
@@ -59,12 +61,14 @@
       "name": "discovery_state",
       "type": "uint8",
       "ranges": [
-        { "minimum": 1, "maximum": 223 }
+        { "minimum": 1, "maximum": 2 },
+        { "minimum": 4, "maximum": 4 },
+        { "minimum": 128, "maximum": 223 }
       ],
       "labels": [
         { "name": "INCREMENTAL", "value": 1 },
         { "name": "FULL", "value": 2 },
-        { "name": "NOT_ACTIVE", "value": 3 }
+        { "name": "NOT_ACTIVE", "value": 4 }
       ]
     }
   ],

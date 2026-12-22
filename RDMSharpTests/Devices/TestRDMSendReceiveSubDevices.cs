@@ -108,7 +108,10 @@ public class TestRDMSendReceiveSubDevices
     private async Task PerformTests(AbstractRemoteRDMDevice remote, AbstractGeneratedRDMDevice generated)
     {
         var parameterValuesRemote = remote.GetAllParameterValues();
-        var parameterValuesGenerated = generated.GetAllParameterValues();
+        // STATUS_MESSAGES is asked of the root only (E1.20 10.3.2), the root reports the messages of its sub-devices
+        var parameterValuesGenerated = generated.GetAllParameterValues()
+            .Where(p => generated.Subdevice.IsRoot || p.Key != ERDM_Parameter.STATUS_MESSAGES)
+            .ToDictionary(p => p.Key, p => p.Value);
 
 
         Console.WriteLine($"SD: [{generated.Subdevice.ID}] Generated: {String.Join(", ", parameterValuesGenerated.OrderBy(p => p.Key).Select(x => $"{x.Key}"))}");

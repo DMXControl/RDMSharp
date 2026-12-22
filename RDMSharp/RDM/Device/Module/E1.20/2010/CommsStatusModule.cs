@@ -24,7 +24,7 @@ public sealed class CommsStatusModule : AbstractParameterIDModule
     {
         get
         {
-            if (ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.COMMS_STATUS, out object value) == true && value is RDMCommunicationStatus status)
+            if (ParentDevice?.TryGetParameterValue(ERDM_Parameter.COMMS_STATUS, out object value) == true && value is RDMCommunicationStatus status)
                 return status;
             return ParentRemoteDevice is null ? _status : null;
         }

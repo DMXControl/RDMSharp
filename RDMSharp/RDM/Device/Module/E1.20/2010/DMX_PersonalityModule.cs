@@ -38,7 +38,7 @@ public sealed class DMX_PersonalityModule : AbstractParameterIDModule
             if (currentPersonality == value)
                 return;
             currentPersonality = value;
-            if (ParentGeneratedDevice is not null)
+            if (ParentGeneratedDevice is not null && value is not null)
                 ParentGeneratedDevice.setParameterValue(ERDM_Parameter.DMX_PERSONALITY, new RDMDMXPersonality(value.ID, PersonalitiesCount));
             OnPropertyChanged();
         }
@@ -81,7 +81,7 @@ public sealed class DMX_PersonalityModule : AbstractParameterIDModule
     //        if (ParentDevice is null)
     //            return _currentPersonalityId;
     //        object res;
-    //        if (ParentDevice.GetAllParameterValues().TryGetValue(ERDM_Parameter.DMX_PERSONALITY, out res))
+    //        if (ParentDevice.TryGetParameterValue(ERDM_Parameter.DMX_PERSONALITY, out res))
     //            if (res is RDMDMXPersonality personality)
     //                return personality.CurrentPersonality;
     //        return _currentPersonalityId;
@@ -119,7 +119,7 @@ public sealed class DMX_PersonalityModule : AbstractParameterIDModule
         {
             if (ParentDevice is null)
                 return null;
-            if (ParentDevice.GetAllParameterValues().TryGetValue(ERDM_Parameter.DMX_PERSONALITY, out object res) && res is RDMDMXPersonality personality)
+            if (ParentDevice.TryGetParameterValue(ERDM_Parameter.DMX_PERSONALITY, out object res) && res is RDMDMXPersonality personality)
                 return personality;
             if (ParentDevice.DeviceInfo is RDMDeviceInfo info && info.Dmx512CurrentPersonality is byte current && current != 0 && info.Dmx512NumberOfPersonalities != 0)
                 return new RDMDMXPersonality(current, info.Dmx512NumberOfPersonalities);
@@ -137,7 +137,7 @@ public sealed class DMX_PersonalityModule : AbstractParameterIDModule
         {
             if (ParentDevice is null)
                 return Array.Empty<RDMDMXPersonalityDescription>();
-            if (ParentDevice.GetAllParameterValues().TryGetValue(ERDM_Parameter.DMX_PERSONALITY_DESCRIPTION, out object res))
+            if (ParentDevice.TryGetParameterValue(ERDM_Parameter.DMX_PERSONALITY_DESCRIPTION, out object res))
                 if (res is ConcurrentDictionary<object, object> dict)
                     return dict.Select(d => d.Value).OfType<RDMDMXPersonalityDescription>().ToList().AsReadOnly();
             return Array.Empty<RDMDMXPersonalityDescription>();
@@ -151,7 +151,10 @@ public sealed class DMX_PersonalityModule : AbstractParameterIDModule
             if (_generatedPersonalities is not null)
                 return _generatedPersonalities;
 
-            return ParentRemoteDevice.DeviceModel.KnownPersonalityModels.Select(pm => pm.Personality).ToList().AsReadOnly();
+            var known = ParentRemoteDevice?.DeviceModel?.KnownPersonalityModels;
+            if (known is null)
+                return Array.Empty<IPersonality>();
+            return known.Select(pm => pm.Personality).Where(p => p is not null).ToList().AsReadOnly();
         }
     }
     public readonly byte PersonalitiesCount;
@@ -175,11 +178,20 @@ public sealed class DMX_PersonalityModule : AbstractParameterIDModule
         _moduleName,
         _moduleParameters)
     {
+        if (personalities is null || personalities.Length == 0)
+            throw new ArgumentException("At least one personality is needed.", nameof(personalities));
+        if (personalities.Any(p => p is null))
+            throw new ArgumentException("A personality is null.", nameof(personalities));
+        // E1.20 10.6.1: the personalities are numbered one after the other from 1
+        var ids = personalities.Select(p => (int)p.ID).OrderBy(id => id).ToArray();
+        for (int i = 0; i < ids.Length; i++)
+            if (ids[i] != i + 1)
+                throw new ArgumentException($"The personalities have to be numbered 1 to {ids.Length} without gaps or doubles, found: {string.Join(", ", ids)}", nameof(personalities));
         if (!personalities.Any(p => p.ID == initialPersonalityId))
             throw new ArgumentOutOfRangeException($"No Personality found with ID: {initialPersonalityId}");
 
         _initialPersonalityId = initialPersonalityId;
-        _generatedPersonalities = (personalities ?? Array.Empty<GeneratedPersonality>()).ToList().AsReadOnly();
+        _generatedPersonalities = personalities.OrderBy(p => p.ID).ToList().AsReadOnly();
         PersonalitiesCount = (byte)_generatedPersonalities.Count;
 
     }
@@ -192,7 +204,7 @@ public sealed class DMX_PersonalityModule : AbstractParameterIDModule
         //currentPersonalityFootprint = ParentRemoteDevice.PersonalityModel.SlotCount;
     }
 
-    protected override async void OnParentGeneratedDeviceChanged(AbstractGeneratedRDMDevice device)
+    protected override void OnParentGeneratedDeviceChanged(AbstractGeneratedRDMDevice device)
     {
         if (_generatedPersonalities is not null)
         {
@@ -209,11 +221,17 @@ public sealed class DMX_PersonalityModule : AbstractParameterIDModule
                 device.setParameterValue(ERDM_Parameter.DMX_PERSONALITY_DESCRIPTION, persDesc);
             }
         }
-        await SetPersonality(_initialPersonalityId);
+        // the initial personality is known to exist (checked in the constructor), no need to wait for anything
+        CurrentPersonality = _generatedPersonalities?.FirstOrDefault(p => p.ID == _initialPersonalityId);
     }
-    protected override async void ParameterChanged(ERDM_Parameter parameter, object newValue, object index)
+    protected override void ParameterChanged(ERDM_Parameter parameter, object newValue, object index)
     {
-        try // async void: an escaping exception (also of a PropertyChanged subscriber) would terminate the process
+        // the work can wait for the device; an exception (also of a PropertyChanged subscriber) is logged, not thrown into the device
+        RunSafe(() => parameterChanged(parameter, newValue));
+    }
+    private async Task parameterChanged(ERDM_Parameter parameter, object newValue)
+    {
+        try
         {
             switch (parameter)
             {
@@ -231,9 +249,14 @@ public sealed class DMX_PersonalityModule : AbstractParameterIDModule
                         {
                             try
                             {
-                                var pm = ParentRemoteDevice.DeviceModel.KnownPersonalityModels.FirstOrDefault(p => p.Personality?.ID == personality.CurrentPersonality);
+                                var model = ParentRemoteDevice.DeviceModel;
+                                if (model is null)
+                                    return;
+                                var pm = model.KnownPersonalityModels?.FirstOrDefault(p => p.Personality?.ID == personality.CurrentPersonality);
                                 if (pm is null)
-                                    pm = ParentRemoteDevice.DeviceModel.getPersonalityModel(ParentRemoteDevice, personality.CurrentPersonality);
+                                    pm = model.getPersonalityModel(ParentRemoteDevice, personality.CurrentPersonality);
+                                if (pm is null)
+                                    return;
                                 if (!pm.IsInitialized)
                                     await pm.Initialize();
                                 CurrentPersonality = pm.Personality;
@@ -270,7 +293,7 @@ public sealed class DMX_PersonalityModule : AbstractParameterIDModule
 
     public override bool IsHandlingParameter(ERDM_Parameter parameter, ERDM_Command command)
     {
-        if (parameter == ERDM_Parameter.DMX_PERSONALITY)
+        if (ParentGeneratedDevice is not null && parameter == ERDM_Parameter.DMX_PERSONALITY)
             return command == ERDM_Command.SET_COMMAND;
         return base.IsHandlingParameter(parameter, command);
     }

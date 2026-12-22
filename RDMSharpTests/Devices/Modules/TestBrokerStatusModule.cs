@@ -7,7 +7,7 @@ namespace RDMSharpTests.RDM.Devices.Modules;
 
 /// <summary>
 /// BROKER_STATUS (E1.33): the state of a Broker. A SET takes DISABLED or ACTIVE, STANDBY is out of range, a Broker that does not allow
-/// the SET answers it with UNSUPPORTED_COMMAND_CLASS.
+/// the SET answers it with ACTION_NOT_SUPPORTED (E1.33 7.6.4).
 /// </summary>
 public class TestBrokerStatusModule
 {
@@ -64,7 +64,7 @@ public class TestBrokerStatusModule
         while (!generated.IsInitialized)
             await Task.Delay(100);
         var response = request(ERDM_Command.SET_COMMAND, PayloadTestTools.SetRequestData(ERDM_Parameter.BROKER_STATUS, ERDM_BrokerStatus.DISABLED));
-        Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.UNSUPPORTED_COMMAND_CLASS));
+        Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.ACTION_NOT_SUPPORTED));
         Assert.That(broker.State, Is.EqualTo(ERDM_BrokerStatus.ACTIVE));
     }
 

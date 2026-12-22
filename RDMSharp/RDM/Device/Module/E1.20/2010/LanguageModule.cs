@@ -42,7 +42,7 @@ public sealed class LanguageModule : AbstractParameterIDModule
         {
             if (_generatedLanguages is not null)
                 return _generatedLanguages;
-            if (ParentDevice is not null && ParentDevice.GetAllParameterValues().TryGetValue(ERDM_Parameter.LANGUAGE_CAPABILITIES, out object res) && res is string[] languages)
+            if (ParentDevice is not null && ParentDevice.TryGetParameterValue(ERDM_Parameter.LANGUAGE_CAPABILITIES, out object res) && res is string[] languages)
                 return languages;
             return Array.Empty<string>();
         }
@@ -56,7 +56,7 @@ public sealed class LanguageModule : AbstractParameterIDModule
         {
             if (ParentDevice is null)
                 return currentLanguage;
-            if (ParentDevice.GetAllParameterValues().TryGetValue(ERDM_Parameter.LANGUAGE, out object res) && res is string language)
+            if (ParentDevice.TryGetParameterValue(ERDM_Parameter.LANGUAGE, out object res) && res is string language)
                 return language;
             return currentLanguage;
         }

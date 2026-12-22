@@ -8,7 +8,7 @@ namespace RDMSharpTests.RDM.Devices.Modules;
 
 /// <summary>
 /// The TCP connections of E1.33 (TCP_COMMS_STATUS): one entry per Scope with the Broker and the count of unhealthy TCP events.
-/// - A SET with a Scope resets its count; a Scope the device does not have is answered with DATA_OUT_OF_RANGE.
+/// - A SET with a Scope resets its count; a Scope the device does not have is answered with UNKNOWN_SCOPE (E1.33 7.6.3).
 /// - A remote device learns the entries and resets a count.
 /// </summary>
 public class TestTCPCommsStatusModule
@@ -66,7 +66,7 @@ public class TestTCPCommsStatusModule
         Assert.That(comms.Entries.Single().BrokerPort, Is.EqualTo(8888), "only the count");
 
         response = request(ERDM_Command.SET_COMMAND, PayloadTestTools.SetRequestData(ERDM_Parameter.TCP_COMMS_STATUS, "elsewhere"));
-        Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.DATA_OUT_OF_RANGE));
+        Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.UNKNOWN_SCOPE));
     }
 
     [Test]

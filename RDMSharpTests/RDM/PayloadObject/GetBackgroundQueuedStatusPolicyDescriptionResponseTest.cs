@@ -12,7 +12,7 @@ public class GetBackgroundQueuedStatusPolicyDescriptionResponseTest
         using (Assert.EnterMultipleScope())
         {
             Assert.That(getBackgroundQueuedStatusPolicyDescriptionResponse.Index, Is.EqualTo(1));
-            Assert.That(getBackgroundQueuedStatusPolicyDescriptionResponse.MinIndex, Is.EqualTo(1));
+            Assert.That(getBackgroundQueuedStatusPolicyDescriptionResponse.MinIndex, Is.EqualTo(0)); // E1.37-7 7.1: the policies are numbered from 0
             Assert.That(getBackgroundQueuedStatusPolicyDescriptionResponse.Description, Is.EqualTo("Pseudo Background Queued/Status "));
         }
     }
@@ -26,7 +26,7 @@ public class GetBackgroundQueuedStatusPolicyDescriptionResponseTest
         using (Assert.EnterMultipleScope())
         {
             Assert.That(string.IsNullOrEmpty(resultGetBackgroundQueuedStatusPolicyDescriptionResponse.Description), Is.True);
-            Assert.That(resultGetBackgroundQueuedStatusPolicyDescriptionResponse.MinIndex, Is.EqualTo(1));
+            Assert.That(resultGetBackgroundQueuedStatusPolicyDescriptionResponse.MinIndex, Is.EqualTo(0)); // E1.37-7 7.1: the policies are numbered from 0
             Assert.That(resultGetBackgroundQueuedStatusPolicyDescriptionResponse.Index, Is.EqualTo(5));
         }
     }

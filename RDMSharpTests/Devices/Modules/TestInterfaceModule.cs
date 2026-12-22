@@ -491,7 +491,7 @@ public class TestInterfaceModule
         using (Assert.EnterMultipleScope())
         {
             Assert.That(interfaceResponse.InterfaceId, Is.EqualTo(1));
-            Assert.That(interfaceResponse.Enabled, Is.False);
+            Assert.That(interfaceResponse.Enabled, Is.True); // E1.37-2 4.4/4.5/4.7: GET answers the configured value before INTERFACE_APPLY_CONFIGURATION
         }
 
         response = generated.ProcessRequestMessage_Internal(APPLY_CONFIG_MESSAGE);
@@ -711,7 +711,7 @@ public class TestInterfaceModule
         using (Assert.EnterMultipleScope())
         {
             Assert.That(interfaceResponse.InterfaceId, Is.EqualTo(1));
-            Assert.That(interfaceResponse.Enabled, Is.True);
+            Assert.That(interfaceResponse.Enabled, Is.False); // E1.37-2 4.4/4.5/4.7: GET answers the configured value before INTERFACE_APPLY_CONFIGURATION
         }
 
 
@@ -941,8 +941,8 @@ public class TestInterfaceModule
         using (Assert.EnterMultipleScope())
         {
             Assert.That(interfaceResponse.InterfaceId, Is.EqualTo(1));
-            Assert.That(interfaceResponse.IPAddress, Is.EqualTo(new IPv4Address(TEST_INTERFACE_IP_ADDRESS)));
-            Assert.That(interfaceResponse.Netmask, Is.EqualTo(8));
+            Assert.That(interfaceResponse.IPAddress, Is.EqualTo(oneDotOneDotOneDotOne)); // E1.37-2 4.4/4.5/4.7: GET answers the configured value before INTERFACE_APPLY_CONFIGURATION
+            Assert.That(interfaceResponse.Netmask, Is.EqualTo(24));
         }
 
 

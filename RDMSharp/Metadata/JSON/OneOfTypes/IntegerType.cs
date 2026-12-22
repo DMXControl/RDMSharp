@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 
 namespace RDMSharp.Metadata.JSON.OneOfTypes;
 
-public class IntegerType<T> : CommonPropertiesForNamed, IIntegerType
+public class IntegerType<T> : CommonPropertiesForNamed, IIntegerType, IRawValueCheck
 {
     [JsonPropertyName("name")]
     [JsonPropertyOrder(1)]
@@ -335,6 +335,46 @@ public class IntegerType<T> : CommonPropertiesForNamed, IIntegerType
             labels = Labels.Select(lb => new DataTreeValueLabel(lb.Value, (lb.DisplayName ?? lb.Name))).ToArray();
 
         return new DataTree(this.Name, 0, convertRawValueToFormated((T)value), issueList.Count != 0 ? issueList.ToArray() : null, unit, labels);
+    }
+
+    bool IRawValueCheck.IsRawValueAllowed(byte[] data, int position, out string reason)
+    {
+        reason = null;
+        int size = (int)(GetDataLength().Value ?? 0);
+        if (size == 0 || data is null || position < 0 || position + size > data.Length)
+            return true; // the length is checked elsewhere
+        byte[] slice = new byte[size];
+        Array.Copy(data, position, slice, 0, size);
+        object parsed = this.Type switch
+        {
+            EIntegerType.Int8 => Tools.DataToSByte(ref slice),
+            EIntegerType.UInt8 => Tools.DataToByte(ref slice),
+            EIntegerType.Int16 => Tools.DataToShort(ref slice),
+            EIntegerType.UInt16 => Tools.DataToUShort(ref slice),
+            EIntegerType.Int32 => Tools.DataToInt(ref slice),
+            EIntegerType.UInt32 => Tools.DataToUInt(ref slice),
+            EIntegerType.Int64 => Tools.DataToLong(ref slice),
+            EIntegerType.UInt64 => Tools.DataToULong(ref slice),
+            _ => null
+        };
+        if (parsed is not T value)
+            return true;
+
+        if (Ranges is { Length: > 0 } && !Ranges.Any(r => r.IsInRange(value)))
+        {
+            reason = $"{Name} is {value}, not in the ranges {string.Join("; ", Ranges)}";
+            return false;
+        }
+        if (RestrictToLabeled == true && Labels is { Length: > 0 })
+        {
+            decimal number = Convert.ToDecimal(value, System.Globalization.CultureInfo.InvariantCulture);
+            if (!Labels.Any(l => l.Value == number))
+            {
+                reason = $"{Name} is {value}, only the labeled values {string.Join(", ", Labels.Select(l => l.Value))} are allowed";
+                return false;
+            }
+        }
+        return true;
     }
 
     public bool IsInRange(object number)

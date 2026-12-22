@@ -378,8 +378,7 @@ public class TestTagModlue
             Assert.That(response.SourceUID, Is.EqualTo(DEVCIE_UID));
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.ADD_TAG));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
-            Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.NACK_REASON));
-            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.FORMAT_ERROR));
+            Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK), "E1.37-5 4.10: a tag of blanks is a tag");
         }
 
 
@@ -528,8 +527,7 @@ public class TestTagModlue
             Assert.That(response.SourceUID, Is.EqualTo(DEVCIE_UID));
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.REMOVE_TAG));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
-            Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.NACK_REASON));
-            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.FORMAT_ERROR));
+            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.DATA_OUT_OF_RANGE), "E1.37-5 4.10: a tag of blanks is a tag, the device does not have it");
         }
 
 
@@ -679,8 +677,7 @@ public class TestTagModlue
             Assert.That(response.SourceUID, Is.EqualTo(DEVCIE_UID));
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.CHECK_TAG));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
-            Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.NACK_REASON));
-            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.FORMAT_ERROR));
+            Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK), "E1.37-5 4.10: a tag of blanks is a tag");
         }
 
 

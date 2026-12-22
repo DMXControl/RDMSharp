@@ -23,6 +23,24 @@ public abstract class AbstractSimpleParameterIDModule : AbstractParameterIDModul
         }
     }
 
+    /// <summary>
+    /// Parameters of simple modules that are no user setting: counters and states of the device, which SET FACTORY_DEFAULTS does not
+    /// revert (E1.20 10.5.6 reverts the settings, not the hours or the power state).
+    /// </summary>
+    private static readonly System.Collections.Generic.HashSet<ERDM_Parameter> notAFactorySetting = new System.Collections.Generic.HashSet<ERDM_Parameter>
+    {
+        ERDM_Parameter.DEVICE_HOURS, ERDM_Parameter.LAMP_HOURS, ERDM_Parameter.LAMP_STRIKES, ERDM_Parameter.LAMP_STATE,
+        ERDM_Parameter.DEVICE_POWER_CYCLES, ERDM_Parameter.POWER_STATE, ERDM_Parameter.IDENTIFY_DEVICE, ERDM_Parameter.BURN_IN,
+        ERDM_Parameter.SHIPPING_LOCK,
+    };
+
+    /// <summary>
+    /// Whether SET FACTORY_DEFAULTS sets the value back to the initial one: a value a controller can set, that is a setting of the
+    /// user and not a counter or state of the device.
+    /// </summary>
+    protected virtual bool IsFactoryDefaultSetting
+        => SupportedCommandClass.HasFlag(ERDM_CommandClass.SET) && !notAFactorySetting.Contains(ModuleParameter);
+
     public AbstractSimpleParameterIDModule(string name, ERDM_Parameter supportedParameter, ERDM_CommandClass supportedCommandClass) : base(name, supportedParameter)
     {
         ModuleParameter = supportedParameter;

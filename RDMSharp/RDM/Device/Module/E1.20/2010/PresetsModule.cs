@@ -26,7 +26,7 @@ public class PresetsModule : AbstractParameterIDModule
         {
             if (ParentDevice is null)
                 return currentPlayBack;
-            if (ParentDevice.GetAllParameterValues().TryGetValue(ERDM_Parameter.PRESET_PLAYBACK, out object res))
+            if (ParentDevice.TryGetParameterValue(ERDM_Parameter.PRESET_PLAYBACK, out object res))
                 return (RDMPresetPlayback)res;
             return currentPlayBack;
         }
@@ -126,7 +126,7 @@ public class PresetsModule : AbstractParameterIDModule
     {
         if (ParentGeneratedDevice is null)
             return;
-        if (!ParentGeneratedDevice.GetAllParameterValues().TryGetValue(ERDM_Parameter.PRESET_STATUS, out object res))
+        if (!ParentGeneratedDevice.TryGetParameterValue(ERDM_Parameter.PRESET_STATUS, out object res))
             return;
         if (res is not ConcurrentDictionary<object, object> dict)
             return;

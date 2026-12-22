@@ -23,7 +23,7 @@ public sealed class ProductDetailIdListModule : AbstractSimpleParameterIDModule
     {
         get
         {
-            if (ParentDevice is not null && ParentDevice.GetAllParameterValues().TryGetValue(ModuleParameter, out object res))
+            if (ParentDevice is not null && ParentDevice.TryGetParameterValue(ModuleParameter, out object res))
             {
                 if (res is ERDM_ProductDetail[] array)
                     return array;

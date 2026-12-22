@@ -62,8 +62,18 @@ public class TestSearchDomainAndTestDataModules
 
         answer = request(ERDM_Command.GET_COMMAND, ERDM_Parameter.TEST_DATA, new byte[] { 0x00, 0x05 });
         Assert.That(answer.ParameterData, Is.EqualTo(new byte[] { 0, 1, 2, 3, 4 }));
-        answer = request(ERDM_Command.GET_COMMAND, ERDM_Parameter.TEST_DATA, new byte[] { 0x10, 0x00 });
-        Assert.That(answer.NackReason, Is.EqualTo(ERDM_NackReason.DATA_OUT_OF_RANGE), "more than fits in one answer");
+        // E1.37-5 4.8: up to 4096 bytes, longer than one message with ACK_OVERFLOW
+        var received = new List<byte>();
+        do
+        {
+            answer = request(ERDM_Command.GET_COMMAND, ERDM_Parameter.TEST_DATA, new byte[] { 0x10, 0x00 });
+            Assert.That(answer.ParameterData, Has.Length.LessThanOrEqualTo(TestDataModule.MAX_LOOPBACK_LENGTH));
+            received.AddRange(answer.ParameterData);
+        } while (answer.ResponseType == ERDM_ResponseType.ACK_OVERFLOW && received.Count < 8192);
+        Assert.That(answer.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK), "the last page");
+        Assert.That(received, Is.EqualTo(TestDataModule.Pattern(4096)));
+        answer = request(ERDM_Command.GET_COMMAND, ERDM_Parameter.TEST_DATA, new byte[] { 0x10, 0x01 });
+        Assert.That(answer.NackReason, Is.EqualTo(ERDM_NackReason.DATA_OUT_OF_RANGE), "more than 4096");
         answer = request(ERDM_Command.GET_COMMAND, ERDM_Parameter.TEST_DATA, new byte[] { 0x05 });
         Assert.That(answer.NackReason, Is.EqualTo(ERDM_NackReason.FORMAT_ERROR));
 
@@ -93,7 +103,7 @@ public class TestSearchDomainAndTestDataModules
         Assert.That(await test.RequestPattern(200), Is.EqualTo(TestDataModule.Pattern(200)));
         var data = Enumerable.Range(0, TestDataModule.MAX_LOOPBACK_LENGTH).Select(i => (byte)(i * 7)).ToArray();
         Assert.That(await test.Loopback(data), Is.EqualTo(data));
-        Assert.That(await test.RequestPattern(1000), Is.Null, "NACK");
+        Assert.That(await test.RequestPattern(1000), Is.EqualTo(TestDataModule.Pattern(1000)), "with ACK_OVERFLOW");
         await Assert.ThatAsync(() => test.Loopback(new byte[TestDataModule.MAX_LOOPBACK_LENGTH + 1]), Throws.TypeOf<ArgumentOutOfRangeException>());
     }
 

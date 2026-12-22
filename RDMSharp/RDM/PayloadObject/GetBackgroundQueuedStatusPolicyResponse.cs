@@ -26,7 +26,7 @@ public class GetBackgroundQueuedStatusPolicyResponse : AbstractRDMPayloadObjectO
 
     public override Type IndexType => typeof(byte);
 
-    public override object MinIndex => (byte)1;
+    public override object MinIndex => (byte)0; // E1.37-7 7.1: the policies are numbered from 0
     public override object Index => PolicyId;
 
     public override object Count => Policies;

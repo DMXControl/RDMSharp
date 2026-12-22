@@ -12,11 +12,22 @@ public sealed class RealTimeClockModule : AbstractParameterIDModule
 
     public override string DisplayName => _moduleDisplayName;
 
+    /// <summary>
+    /// How far the clock of a generated device is from the clock of this computer: a SET keeps the time it got and the clock runs on from
+    /// there. The time is worked out when it is asked for, so the device does not have to store (and queue) a new value every second.
+    /// </summary>
+    private TimeSpan offset = TimeSpan.Zero;
+
+    /// <summary>The present time of the clock of a generated device.</summary>
+    private DateTime generatedNow => DateTime.Now + offset;
+
     public DateTime? RealTimeClock
     {
         get
         {
-            if (ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.REAL_TIME_CLOCK, out object res) == true)
+            if (ParentGeneratedDevice is not null)
+                return generatedNow;
+            if (ParentDevice?.TryGetParameterValue(ERDM_Parameter.REAL_TIME_CLOCK, out object res) == true)
             {
                 if (res is DateTime dateTime)
                     return dateTime;
@@ -27,11 +38,13 @@ public sealed class RealTimeClockModule : AbstractParameterIDModule
         }
         set
         {
+            if (value is not DateTime dateTime)
+                return;
             if (ParentGeneratedDevice is not null)
-                ParentGeneratedDevice.setParameterValue(ERDM_Parameter.REAL_TIME_CLOCK, new RDMRealTimeClock(value.Value));
+                setGenerated(dateTime);
 
             if (ParentRemoteDevice is not null)
-                _ = SetClock(value.Value);
+                RunSafe(() => SetClock(dateTime));
         }
     }
     /// <summary>
@@ -65,7 +78,6 @@ public sealed class RealTimeClockModule : AbstractParameterIDModule
     protected override void OnDispose()
     {
         GlobalTimers.Instance.RealTimeClockUpdateTimerElapsed -= Instance_RealTimeClockUpdateTimerElapsed;
-        GlobalTimers.Instance.PresentUpdateTimerElapsed -= Instance_PresentUpdateTimerElapsed;
     }
 
     private void Instance_RealTimeClockUpdateTimerElapsed(object sender, EventArgs e)
@@ -76,13 +88,57 @@ public sealed class RealTimeClockModule : AbstractParameterIDModule
 
     protected override void OnParentGeneratedDeviceChanged(AbstractGeneratedRDMDevice device)
     {
-        this.RealTimeClock = DateTime.Now;
-        GlobalTimers.Instance.PresentUpdateTimerElapsed += Instance_PresentUpdateTimerElapsed;
+        // the value the device keeps is the time of the last SET (or of the start); a GET is answered with the running clock
+        device.setParameterValue(ERDM_Parameter.REAL_TIME_CLOCK, new RDMRealTimeClock(generatedNow));
     }
 
-    private void Instance_PresentUpdateTimerElapsed(object sender, EventArgs e)
+    private void setGenerated(DateTime dateTime)
     {
-        this.RealTimeClock = DateTime.Now;
+        offset = dateTime - DateTime.Now;
+        ParentGeneratedDevice.setParameterValue(ERDM_Parameter.REAL_TIME_CLOCK, new RDMRealTimeClock(dateTime));
+        OnPropertyChanged(nameof(RealTimeClock));
+    }
+
+    public override bool IsHandlingParameter(ERDM_Parameter parameter, ERDM_Command command)
+    {
+        if (ParentGeneratedDevice is not null && parameter == ERDM_Parameter.REAL_TIME_CLOCK)
+            return command == ERDM_Command.GET_COMMAND || command == ERDM_Command.SET_COMMAND;
+        return base.IsHandlingParameter(parameter, command);
+    }
+
+    protected override RDMMessage handleRequest(RDMMessage message)
+    {
+        if (message.Parameter != ERDM_Parameter.REAL_TIME_CLOCK)
+            return base.handleRequest(message);
+
+        RDMMessage answer;
+        if (message.Command == ERDM_Command.GET_COMMAND)
+            answer = new RDMMessage { ParameterData = new RDMRealTimeClock(generatedNow).ToPayloadData() };
+        else
+        {
+            RDMRealTimeClock clock = null;
+            try
+            {
+                clock = message.Value as RDMRealTimeClock;
+            }
+            catch (Exception)
+            {
+                // a date that does not exist (e.g. 31 February) can not be parsed
+            }
+            if (clock is null)
+                answer = new RDMMessage(message.PDL == RDMRealTimeClock.PDL ? ERDM_NackReason.DATA_OUT_OF_RANGE : ERDM_NackReason.FORMAT_ERROR);
+            else
+            {
+                setGenerated(clock.Date);
+                answer = new RDMMessage();
+            }
+        }
+        answer.SourceUID = message.DestUID;
+        answer.DestUID = message.SourceUID;
+        answer.SubDevice = message.SubDevice;
+        answer.Command = message.Command | ERDM_Command.RESPONSE;
+        answer.Parameter = message.Parameter;
+        return answer;
     }
     protected override void ParameterChanged(ERDM_Parameter parameter, object newValue, object index)
     {
@@ -116,7 +172,7 @@ public sealed class RealTimeClockModule : AbstractParameterIDModule
     {
         if (ParentGeneratedDevice is not null)
         {
-            ParentGeneratedDevice.setParameterValue(ERDM_Parameter.REAL_TIME_CLOCK, new RDMRealTimeClock(dateTime));
+            setGenerated(dateTime);
             return true;
         }
         if (ParentRemoteDevice is null)

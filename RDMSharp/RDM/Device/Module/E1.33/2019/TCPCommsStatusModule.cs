@@ -10,7 +10,7 @@ namespace RDMSharp.RDM.Device.Module;
 /// <summary>
 /// The TCP connections of a Component to its Brokers (E1.33 section 7.6.3, TCP_COMMS_STATUS): per Scope the Broker connected to and
 /// the count of unhealthy TCP events. A SET with a Scope resets its count; a Scope the Component does not have is answered with
-/// DATA_OUT_OF_RANGE.
+/// UNKNOWN_SCOPE.
 /// </summary>
 public sealed class TCPCommsStatusModule : AbstractParameterIDModule
 {
@@ -31,7 +31,7 @@ public sealed class TCPCommsStatusModule : AbstractParameterIDModule
     {
         get
         {
-            if (ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.TCP_COMMS_STATUS, out object value) == true)
+            if (ParentDevice?.TryGetParameterValue(ERDM_Parameter.TCP_COMMS_STATUS, out object value) == true)
                 return value switch
                 {
                     TCPCommsEntry[] array => array,
@@ -75,7 +75,7 @@ public sealed class TCPCommsStatusModule : AbstractParameterIDModule
 
     public override bool IsHandlingParameter(ERDM_Parameter parameter, ERDM_Command command)
     {
-        if (parameter == ERDM_Parameter.TCP_COMMS_STATUS && command == ERDM_Command.SET_COMMAND)
+        if (ParentGeneratedDevice is not null && parameter == ERDM_Parameter.TCP_COMMS_STATUS && command == ERDM_Command.SET_COMMAND)
             return true;
         return base.IsHandlingParameter(parameter, command);
     }
@@ -87,7 +87,7 @@ public sealed class TCPCommsStatusModule : AbstractParameterIDModule
             if (message.Value is not string scope)
                 return response(message, ERDM_NackReason.FORMAT_ERROR);
             if (!update(scope, e => new TCPCommsEntry(e.ScopeString, e.BrokerIPv4, e.BrokerIPv6, e.BrokerPort, 0)))
-                return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
+                return response(message, ERDM_NackReason.UNKNOWN_SCOPE);
             return response(message);
         }
         return base.handleRequest(message);

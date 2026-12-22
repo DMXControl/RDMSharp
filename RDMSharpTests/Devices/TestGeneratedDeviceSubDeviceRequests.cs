@@ -5,7 +5,7 @@ namespace RDMSharpTests.Devices;
 
 /// <summary>
 /// A generated device with sub devices only answers the sub devices it has (E1.20 6.2.2 / Table A-17: SUB_DEVICE_OUT_OF_RANGE),
-/// and does not answer a GET to the broadcast sub device (several devices would answer on one line).
+/// and NACKs a GET to the broadcast sub device (E1.20 9.2.2).
 /// </summary>
 public class TestGeneratedDeviceSubDeviceRequests
 {
@@ -69,10 +69,16 @@ public class TestGeneratedDeviceSubDeviceRequests
         }
     }
 
+    /// <summary>E1.20 9.2.2: a GET to SUB_DEVICE_ALL_CALL is NACKed with SUB_DEVICE_OUT_OF_RANGE, the sub-device of the NACK is SUB_DEVICE_ALL_CALL.</summary>
     [Test]
-    public void TestGetToTheBroadcastSubDeviceIsNotAnswered()
+    public void TestGetToTheBroadcastSubDeviceIsNacked()
     {
-        // several devices would answer on one line, so nothing is sent back
-        Assert.That(send(ERDM_Command.GET_COMMAND, ERDM_Parameter.DEVICE_INFO, SubDevice.Broadcast), Is.Null);
+        var response = send(ERDM_Command.GET_COMMAND, ERDM_Parameter.DEVICE_INFO, SubDevice.Broadcast);
+        Assert.That(response, Is.Not.Null);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response!.NackReason, Is.EqualTo(ERDM_NackReason.SUB_DEVICE_OUT_OF_RANGE));
+            Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Broadcast));
+        }
     }
 }

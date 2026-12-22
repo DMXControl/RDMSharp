@@ -1,13 +1,11 @@
 ﻿using RDMSharp.PayloadObject;
-using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading.Tasks;
 
 namespace RDMSharp.RDM.Device.Module;
 
-public sealed class OutputResponseTimeModule : AbstractParameterIDModule
+/// <summary>OUTPUT_RESPONSE_TIME (E1.37-1 4.8): how fast the output follows the level, selected from the settings of the device.</summary>
+public sealed class OutputResponseTimeModule : AbstractSelectionParameterIDModule<RDMOutputResponseTime, RDMOutputResponseTimeDescription>
 {
     private const string _moduleName = "OutputResponseTime";
     private const string _moduleDisplayName = "Output Response Time";
@@ -19,220 +17,37 @@ public sealed class OutputResponseTimeModule : AbstractParameterIDModule
 
     public override string DisplayName => _moduleDisplayName;
 
-    private byte? currentId;
-    public byte? CurrentId
-    {
-        get
-        {
-            return currentId;
-        }
-        set
-        {
-            if (value is null)
-                return;
+    protected override ERDM_Parameter SelectionParameter => ERDM_Parameter.OUTPUT_RESPONSE_TIME;
+    protected override ERDM_Parameter DescriptionParameter => ERDM_Parameter.OUTPUT_RESPONSE_TIME_DESCRIPTION;
+    protected override string EntryName => "OutputResponseTime";
 
-            if (currentId == value)
-                return;
-
-            bool initial = currentId is null;
-            var backup = currentId;
-            currentId = value;
-
-            if (ParentGeneratedDevice is not null)
-                ParentGeneratedDevice.setParameterValue(ERDM_Parameter.OUTPUT_RESPONSE_TIME, new RDMOutputResponseTime(currentId.Value, this.count.Value));
-
-            if (initial)
-                return;
-
-            if (ParentRemoteDevice is not null)
-            {
-                Task.Run(async () =>
-                {
-                    if (await SetOutputResponseTime(value.Value))
-                        OnPropertyChanged(nameof(CurrentId));
-                    else
-                    {
-                        currentId = backup;
-                        OnPropertyChanged(nameof(CurrentId));
-                    }
-                });
-            }
-        }
-    }
-    private byte? count;
-    public byte? Count
-    {
-        get
-        {
-            return count;
-        }
-        private set
-        {
-            if (value == count)
-                return;
-            count = value;
-            OnPropertyChanged();
-        }
-    }
-
-    private Dictionary<byte, string> idDescriptionPair = new Dictionary<byte, string>();
-    public IReadOnlyDictionary<byte, string> IdDescriptionPair => idDescriptionPair;
-
+    /// <summary>The entries of a generated device, ordered by their ID; <c>null</c> on a remote device.</summary>
     public readonly IReadOnlyCollection<RDMOutputResponseTimeDescription> _generatedOutputResponseTimes = null;
 
-    private byte _initialOutputResponseTimeId;
-
+    /// <param name="initialOutputResponseTimeId">The entry selected at the start.</param>
+    /// <param name="outputResponseTimes">The entries, numbered from 1 without gaps.</param>
     public OutputResponseTimeModule(byte initialOutputResponseTimeId, params RDMOutputResponseTimeDescription[] outputResponseTimes) : base(
         _moduleName,
-        _moduleParameters)
+        _moduleParameters,
+        initialOutputResponseTimeId,
+        outputResponseTimes)
     {
-        if (!outputResponseTimes.Any(c => c.OutputResponseTimeId == initialOutputResponseTimeId))
-            throw new ArgumentOutOfRangeException($"No OutputResponseTime found with ID: {initialOutputResponseTimeId}");
-
-        _initialOutputResponseTimeId = initialOutputResponseTimeId;
-        _generatedOutputResponseTimes = (outputResponseTimes ?? Array.Empty<RDMOutputResponseTimeDescription>()).ToList().AsReadOnly();
-        Count = (byte)_generatedOutputResponseTimes.Count;
+        _generatedOutputResponseTimes = GeneratedDescriptions;
     }
     public OutputResponseTimeModule(AbstractRemoteRDMDevice remoteDevice) : base(
         remoteDevice,
         _moduleName,
         _moduleParameters)
     {
-        if (ParentRemoteDevice.ParameterValues.TryGetValue(ERDM_Parameter.OUTPUT_RESPONSE_TIME, out object val) && val is RDMOutputResponseTime outputResponseTime)
-            fillFromRemote(outputResponseTime);
     }
 
-    protected override void OnParentGeneratedDeviceChanged(AbstractGeneratedRDMDevice device)
-    {
-        if (_generatedOutputResponseTimes is not null)
-        {
-            if (_generatedOutputResponseTimes.Count >= byte.MaxValue)
-                throw new ArgumentOutOfRangeException($"There to many {_generatedOutputResponseTimes}! Maximum is {byte.MaxValue - 1}");
+    protected override byte IdOf(RDMOutputResponseTimeDescription description) => description.OutputResponseTimeId;
+    protected override string TextOf(RDMOutputResponseTimeDescription description) => description.Description;
+    protected override byte CurrentIdOf(RDMOutputResponseTime response) => response.CurrentResponseTimeId;
+    protected override byte CountOf(RDMOutputResponseTime response) => response.ResponseTimes;
+    protected override RDMOutputResponseTime CreateResponse(byte currentId, byte count) => new RDMOutputResponseTime(currentId, count);
 
-            if (_generatedOutputResponseTimes.Count != 0)
-            {
-                var outputResponseTimeDesc = new ConcurrentDictionary<object, object>();
-                foreach (var gOutputResponseTime in _generatedOutputResponseTimes)
-                    if (!outputResponseTimeDesc.TryAdd(gOutputResponseTime.OutputResponseTimeId, gOutputResponseTime))
-                        throw new Exception($"{gOutputResponseTime.OutputResponseTimeId} already used as {nameof(gOutputResponseTime.OutputResponseTimeId)}");
-
-                device.setParameterValue(ERDM_Parameter.OUTPUT_RESPONSE_TIME_DESCRIPTION, outputResponseTimeDesc);
-            }
-        }
-        RunSafe(() => SetOutputResponseTime(_initialOutputResponseTimeId));
-    }
-
-    protected override void ParameterChanged(ERDM_Parameter parameter, object newValue, object index)
-    {
-        if (ParentRemoteDevice is null)
-            return;
-
-        if (!_moduleParameters.Contains(parameter))
-            return;
-
-        switch (parameter)
-        {
-            case ERDM_Parameter.OUTPUT_RESPONSE_TIME_DESCRIPTION:
-                break;
-            case ERDM_Parameter.OUTPUT_RESPONSE_TIME when newValue is RDMOutputResponseTime outputResponseTime:
-                fillFromRemote(outputResponseTime);
-                break;
-        }
-    }
-
-    private void fillFromRemote(RDMOutputResponseTime outputResponseTime)
-    {
-        Count = outputResponseTime.ResponseTimes;
-        if (idDescriptionPair.Count == 0 && ParentRemoteDevice is not null)
-            if (ParentRemoteDevice.ParameterValues.TryGetValue(ERDM_Parameter.OUTPUT_RESPONSE_TIME_DESCRIPTION, out object val) && val is ConcurrentDictionary<object, object> dict)
-            {
-                foreach (var pair in dict)
-                    if (pair.Value is RDMOutputResponseTimeDescription outputResponseTimeDescription)
-                        idDescriptionPair.Add((byte)outputResponseTimeDescription.Index, outputResponseTimeDescription.Description);
-                OnPropertyChanged(nameof(IdDescriptionPair));
-            }
-            else
-            {
-                for (byte i = 1; i <= Count; i++)
-                    idDescriptionPair.Add(i, $"OutputResponseTime {i}");
-                OnPropertyChanged(nameof(IdDescriptionPair));
-            }
-
-        CurrentId = outputResponseTime.CurrentResponseTimeId;
-    }
-
-    public override bool IsHandlingParameter(ERDM_Parameter parameter, ERDM_Command command)
-    {
-        if (parameter == ERDM_Parameter.OUTPUT_RESPONSE_TIME)
-            return command == ERDM_Command.SET_COMMAND;
-        return base.IsHandlingParameter(parameter, command);
-    }
-    protected override RDMMessage handleRequest(RDMMessage message)
-    {
-        if (message.Parameter == ERDM_Parameter.OUTPUT_RESPONSE_TIME)
-            if (message.Command == ERDM_Command.SET_COMMAND)
-            {
-                if (message.Value is byte b)
-                {
-                    try
-                    {
-                        if (this._generatedOutputResponseTimes.FirstOrDefault(c => c.OutputResponseTimeId == b) is RDMOutputResponseTimeDescription outputResponseTime)
-                            CurrentId = outputResponseTime.OutputResponseTimeId;
-                        else
-                        {
-                            return new RDMMessage(ERDM_NackReason.DATA_OUT_OF_RANGE)
-                            {
-                                DestUID = message.SourceUID,
-                                SourceUID = message.DestUID,
-                                Parameter = message.Parameter,
-                                Command = ERDM_Command.SET_COMMAND_RESPONSE
-                            };
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger?.LogError(ex);
-                        return new RDMMessage(ERDM_NackReason.HARDWARE_FAULT)
-                        {
-                            DestUID = message.SourceUID,
-                            SourceUID = message.DestUID,
-                            Parameter = message.Parameter,
-                            Command = ERDM_Command.SET_COMMAND_RESPONSE
-                        };
-                    }
-                    return new RDMMessage()
-                    {
-                        DestUID = message.SourceUID,
-                        SourceUID = message.DestUID,
-                        Parameter = message.Parameter,
-                        Command = ERDM_Command.SET_COMMAND_RESPONSE,
-                    };
-                }
-                return new RDMMessage(ERDM_NackReason.FORMAT_ERROR)
-                {
-                    DestUID = message.SourceUID,
-                    SourceUID = message.DestUID,
-                    Parameter = message.Parameter,
-                    Command = ERDM_Command.SET_COMMAND_RESPONSE
-                };
-            }
-        return base.handleRequest(message);
-    }
-
-    public async Task<bool> SetOutputResponseTime(byte outputResponseTimeId)
-    {
-        if (ParentGeneratedDevice is not null)
-        {
-            if (this._generatedOutputResponseTimes.FirstOrDefault(p => p.OutputResponseTimeId == outputResponseTimeId) is not RDMOutputResponseTimeDescription outputResponseTime)
-                throw new ArgumentOutOfRangeException($"No OutputResponseTime found with ID: {outputResponseTimeId}");
-            CurrentId = outputResponseTime.OutputResponseTimeId;
-        }
-        if (ParentRemoteDevice is not null)
-        {
-            if (!this.IdDescriptionPair.Any(p => p.Key == outputResponseTimeId))
-                throw new ArgumentOutOfRangeException($"No OutputResponseTime found with ID: {outputResponseTimeId}");
-            return await ParentRemoteDevice.SetParameter(ERDM_Parameter.OUTPUT_RESPONSE_TIME, outputResponseTimeId);
-        }
-        return true;
-    }
+    /// <summary>Selects the entry; on a remote device <c>true</c> when the device accepted it.</summary>
+    /// <exception cref="System.ArgumentOutOfRangeException">The device has no such entry.</exception>
+    public Task<bool> SetOutputResponseTime(byte outputResponseTimeId) => SelectAsync(outputResponseTimeId);
 }

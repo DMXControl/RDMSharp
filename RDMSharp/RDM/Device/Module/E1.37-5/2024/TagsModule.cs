@@ -1,4 +1,6 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
+using System.Text;
 using System.Threading.Tasks;
 
 namespace RDMSharp.RDM.Device.Module;
@@ -18,13 +20,22 @@ public sealed class TagsModule : AbstractParameterIDModule
 
     public override string DisplayName => _moduleDisplayName;
 
+    /// <summary>The most bytes of one tag (E1.37-5 4.11), counted in UTF-8.</summary>
+    public const int MAX_TAG_BYTES = 32;
+    /// <summary>How many tags a generated device keeps by default before it answers NR_BUFFER_FULL.</summary>
+    public const int DEFAULT_MAX_TAGS = 64;
+
+    /// <summary>How many tags the generated device keeps; one more is answered with NR_BUFFER_FULL (E1.37-5 4.11).</summary>
+    public int MaxTags { get; } = DEFAULT_MAX_TAGS;
+
+    private readonly object sync = new object();
     private List<string> tags = new List<string>();
     public IReadOnlyCollection<string> Tags
     {
         get
         {
             IReadOnlyCollection<string> tagList = null;
-            if (this.ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.LIST_TAGS, out object tags) == true)
+            if (this.ParentDevice?.TryGetParameterValue(ERDM_Parameter.LIST_TAGS, out object tags) == true)
                 if (tags is IReadOnlyCollection<string> _tagList)
                     tagList = _tagList;
 
@@ -36,6 +47,13 @@ public sealed class TagsModule : AbstractParameterIDModule
         _moduleParameters)
     {
     }
+    /// <param name="maxTags">How many tags the generated device can keep (at least 1).</param>
+    public TagsModule(int maxTags) : this()
+    {
+        if (maxTags < 1)
+            throw new ArgumentOutOfRangeException(nameof(maxTags), "At least one tag");
+        MaxTags = maxTags;
+    }
     public TagsModule(AbstractRemoteRDMDevice remoteDevice) : base(
         remoteDevice,
         _moduleName,
@@ -45,7 +63,8 @@ public sealed class TagsModule : AbstractParameterIDModule
 
     protected override void OnParentGeneratedDeviceChanged(AbstractGeneratedRDMDevice device)
     {
-        this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.LIST_TAGS, tags.ToArray());
+        lock (sync)
+            this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.LIST_TAGS, tags.ToArray());
     }
 
     protected override void ParameterChanged(ERDM_Parameter parameter, object newValue, object index)
@@ -59,269 +78,145 @@ public sealed class TagsModule : AbstractParameterIDModule
     }
     public override bool IsHandlingParameter(ERDM_Parameter parameter, ERDM_Command command)
     {
+        if (ParentGeneratedDevice is null)
+            return false;
         switch (parameter)
         {
-            case ERDM_Parameter.LIST_TAGS:
-                break;
             case ERDM_Parameter.ADD_TAG:
             case ERDM_Parameter.REMOVE_TAG:
             case ERDM_Parameter.CLEAR_TAGS:
             case ERDM_Parameter.CHECK_TAG:
                 return true; // These parameters are handled by this module.
         }
-        return false; // Default case, not handled by this module.
+        return false; // LIST_TAGS is answered by the device from the value the module keeps
     }
 
     protected override RDMMessage handleRequest(RDMMessage message)
     {
-        switch (message.Parameter)
+        ERDM_Command expected = message.Parameter == ERDM_Parameter.CHECK_TAG ? ERDM_Command.GET_COMMAND : ERDM_Command.SET_COMMAND;
+        if (message.Command != expected)
+            return response(message, ERDM_NackReason.UNSUPPORTED_COMMAND_CLASS);
+
+        string tag = null;
+        if (message.Parameter != ERDM_Parameter.CLEAR_TAGS)
         {
-            case ERDM_Parameter.ADD_TAG when message.Command is ERDM_Command.SET_COMMAND:
-                if (message.Value is string tag)
-                {
-                    if (string.IsNullOrWhiteSpace(tag))
-                    {
-                        return new RDMMessage(ERDM_NackReason.FORMAT_ERROR)
-                        {
-                            SourceUID = message.DestUID,
-                            DestUID = message.SourceUID,
-                            Command = ERDM_Command.SET_COMMAND_RESPONSE,
-                            Parameter = message.Parameter
-                        };
-                    }
-                    try
-                    {
-#if DEBUG
-                        if (tag.Equals("GeNeRaTeHaRdWaReFaUlT"))
-                            throw new System.Exception("Simulated hardware fault for testing purposes.");
-#endif
-                        if (!validateTag(tag))
-                        {
-                            return new RDMMessage(ERDM_NackReason.DATA_OUT_OF_RANGE)
-                            {
-                                SourceUID = message.DestUID,
-                                DestUID = message.SourceUID,
-                                Command = ERDM_Command.SET_COMMAND_RESPONSE,
-                                Parameter = message.Parameter
-                            };
-                        }
-                        if (!tags.Contains(tag))
-                            tags.Add(tag);
-                        this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.LIST_TAGS, tags.ToArray());
-                        return new RDMMessage()
-                        {
-                            SourceUID = message.DestUID,
-                            DestUID = message.SourceUID,
-                            Command = ERDM_Command.SET_COMMAND_RESPONSE,
-                            Parameter = message.Parameter
-                        };
-                    }
-                    catch (System.Exception ex)
-                    {
-                        Logger?.LogError(ex);
-                    }
-                    break;
-                }
-                return new RDMMessage(ERDM_NackReason.FORMAT_ERROR)
-                {
-                    SourceUID = message.DestUID,
-                    DestUID = message.SourceUID,
-                    Command = ERDM_Command.SET_COMMAND_RESPONSE,
-                    Parameter = message.Parameter
-                };
-            case ERDM_Parameter.REMOVE_TAG when message.Command is ERDM_Command.SET_COMMAND:
-                if (message.Value is string tag2)
-                {
-                    if (string.IsNullOrWhiteSpace(tag2))
-                    {
-                        return new RDMMessage(ERDM_NackReason.FORMAT_ERROR)
-                        {
-                            SourceUID = message.DestUID,
-                            DestUID = message.SourceUID,
-                            Command = ERDM_Command.SET_COMMAND_RESPONSE,
-                            Parameter = message.Parameter
-                        };
-                    }
-                    try
-                    {
-#if DEBUG
-                        if (tag2.Equals("GeNeRaTeHaRdWaReFaUlT"))
-                            throw new System.Exception("Simulated hardware fault for testing purposes.");
-#endif
-                        if (!validateTag(tag2) || !tags.Contains(tag2))
-                        {
-                            return new RDMMessage(ERDM_NackReason.DATA_OUT_OF_RANGE)
-                            {
-                                SourceUID = message.DestUID,
-                                DestUID = message.SourceUID,
-                                Command = ERDM_Command.SET_COMMAND_RESPONSE,
-                                Parameter = message.Parameter
-                            };
-                        }
-                        tags.Remove(tag2);
-                        this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.LIST_TAGS, tags.ToArray());
-                        return new RDMMessage()
-                        {
-                            SourceUID = message.DestUID,
-                            DestUID = message.SourceUID,
-                            Command = ERDM_Command.SET_COMMAND_RESPONSE,
-                            Parameter = message.Parameter
-                        };
-                    }
-                    catch (System.Exception ex)
-                    {
-                        Logger?.LogError(ex);
-                    }
-                    break;
-                }
-                return new RDMMessage(ERDM_NackReason.FORMAT_ERROR)
-                {
-                    SourceUID = message.DestUID,
-                    DestUID = message.SourceUID,
-                    Command = ERDM_Command.SET_COMMAND_RESPONSE,
-                    Parameter = message.Parameter
-                };
-
-            case ERDM_Parameter.CHECK_TAG when message.Command is ERDM_Command.GET_COMMAND:
-
-                if (message.Value is string tag3)
-                {
-                    if (string.IsNullOrWhiteSpace(tag3))
-                    {
-                        return new RDMMessage(ERDM_NackReason.FORMAT_ERROR)
-                        {
-                            SourceUID = message.DestUID,
-                            DestUID = message.SourceUID,
-                            Command = ERDM_Command.GET_COMMAND_RESPONSE,
-                            Parameter = message.Parameter
-                        };
-                    }
-                    try
-                    {
-#if DEBUG
-                        if (tag3.Equals("GeNeRaTeHaRdWaReFaUlT"))
-                            throw new System.Exception("Simulated hardware fault for testing purposes.");
-#endif
-                        if (!validateTag(tag3))
-                        {
-                            return new RDMMessage(ERDM_NackReason.DATA_OUT_OF_RANGE)
-                            {
-                                SourceUID = message.DestUID,
-                                DestUID = message.SourceUID,
-                                Command = ERDM_Command.GET_COMMAND_RESPONSE,
-                                Parameter = message.Parameter
-                            };
-                        }
-                        bool tagExists = tags.Contains(tag3);
-                        return new RDMMessage()
-                        {
-                            SourceUID = message.DestUID,
-                            DestUID = message.SourceUID,
-                            Command = ERDM_Command.GET_COMMAND_RESPONSE,
-                            Parameter = message.Parameter,
-                            ParameterData = tagExists ? new byte[] { 0x01 } : new byte[] { 0x00 }
-                        };
-                    }
-                    catch (System.Exception ex)
-                    {
-                        Logger?.LogError(ex);
-                    }
-                    break;
-                }
-                return new RDMMessage(ERDM_NackReason.FORMAT_ERROR)
-                {
-                    SourceUID = message.DestUID,
-                    DestUID = message.SourceUID,
-                    Command = ERDM_Command.GET_COMMAND_RESPONSE,
-                    Parameter = message.Parameter
-                };
-            case ERDM_Parameter.CLEAR_TAGS when message.Command is ERDM_Command.SET_COMMAND:
-                try
-                {
-#if DEBUG
-                    if (message.SourceUID.Equals(new UID(0xeeee, 0xf0f0f0f0)))
-                        throw new System.Exception("Simulated hardware fault for testing purposes.");
-#endif
-                    tags.Clear();
-                    this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.LIST_TAGS, tags.ToArray());
-                }
-                catch (System.Exception ex)
-                {
-                    Logger?.LogError(ex);
-                    break;
-                }
-                return new RDMMessage()
-                {
-                    SourceUID = message.DestUID,
-                    DestUID = message.SourceUID,
-                    Command = ERDM_Command.SET_COMMAND_RESPONSE,
-                    Parameter = message.Parameter
-                };
-            case ERDM_Parameter.ADD_TAG:
-            case ERDM_Parameter.REMOVE_TAG:
-            case ERDM_Parameter.CHECK_TAG:
-            case ERDM_Parameter.CLEAR_TAGS:
-                return new RDMMessage(ERDM_NackReason.UNSUPPORTED_COMMAND_CLASS)
-                {
-                    SourceUID = message.DestUID,
-                    DestUID = message.SourceUID,
-                    Command = message.Command | ERDM_Command.RESPONSE,
-                    Parameter = message.Parameter
-                };
+            // E1.37-5 4.10-4.13: any text is a tag, also one of blanks only; there is no tag without data
+            if (message.Value is not string text)
+                return response(message, ERDM_NackReason.FORMAT_ERROR);
+            if (!validateTag(text))
+                return response(message, ERDM_NackReason.FORMAT_ERROR);
+            tag = text;
         }
-        return new RDMMessage(ERDM_NackReason.HARDWARE_FAULT)
+        try
         {
-            SourceUID = message.DestUID,
-            DestUID = message.SourceUID,
-            Command = message.Command | ERDM_Command.RESPONSE,
-            Parameter = message.Parameter
-        };
+#if DEBUG
+            if ("GeNeRaTeHaRdWaReFaUlT".Equals(tag) || message.SourceUID.Equals(new UID(0xeeee, 0xf0f0f0f0)))
+                throw new System.Exception("Simulated hardware fault for testing purposes.");
+#endif
+            lock (sync)
+            {
+                switch (message.Parameter)
+                {
+                    case ERDM_Parameter.ADD_TAG:
+                        // a tag that is there already is acknowledged without a change (E1.37-5 4.11)
+                        if (tags.Contains(tag))
+                            return response(message);
+                        if (tags.Count >= MaxTags)
+                            return response(message, ERDM_NackReason.BUFFER_FULL);
+                        tags.Add(tag);
+                        break;
+                    case ERDM_Parameter.REMOVE_TAG:
+                        if (!tags.Remove(tag))
+                            return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
+                        break;
+                    case ERDM_Parameter.CHECK_TAG:
+                        var answer = response(message);
+                        answer.ParameterData = tags.Contains(tag) ? new byte[] { 0x01 } : new byte[] { 0x00 };
+                        return answer;
+                    case ERDM_Parameter.CLEAR_TAGS:
+                        tags.Clear();
+                        break;
+                    default:
+                        return response(message, ERDM_NackReason.UNKNOWN_PID);
+                }
+                this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.LIST_TAGS, tags.ToArray());
+            }
+            return response(message);
+        }
+        catch (System.Exception ex)
+        {
+            Logger?.LogError(ex);
+            return response(message, ERDM_NackReason.HARDWARE_FAULT);
+        }
     }
 
-    public async Task AddTag(string tag)
+    private static RDMMessage response(RDMMessage request, ERDM_NackReason? nack = null)
     {
-        if (string.IsNullOrWhiteSpace(tag))
-            throw new System.ArgumentException("Tag can't be null or whitespace.", nameof(tag));
+        var message = nack is ERDM_NackReason reason ? new RDMMessage(reason) : new RDMMessage();
+        message.SourceUID = request.DestUID;
+        message.DestUID = request.SourceUID;
+        message.SubDevice = request.SubDevice;
+        message.Command = request.Command | ERDM_Command.RESPONSE;
+        message.Parameter = request.Parameter;
+        return message;
+    }
+
+    private static void checkTag(string tag)
+    {
+        if (tag is null)
+            throw new System.ArgumentNullException(nameof(tag), "Tag can't be null.");
         if (!validateTag(tag))
-            throw new System.ArgumentOutOfRangeException(nameof(tag), "Tag must not exceed 32 characters.");
+            throw new System.ArgumentOutOfRangeException(nameof(tag), $"Tag must not exceed {MAX_TAG_BYTES} bytes.");
+    }
+
+    public async Task AddTag(string tag) => await TryAddTag(tag);
+
+    /// <summary>Adds <paramref name="tag"/> (ADD_TAG); a remote device reads its tags again afterwards. <c>false</c> if the device refused it.</summary>
+    public async Task<bool> TryAddTag(string tag)
+    {
+        checkTag(tag);
         if (this.ParentGeneratedDevice is not null)
         {
-            if (!tags.Contains(tag))
+            lock (sync)
             {
+                if (tags.Contains(tag))
+                    return true;
+                if (tags.Count >= MaxTags)
+                    return false;
                 tags.Add(tag);
                 this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.LIST_TAGS, tags.ToArray());
             }
+            return true;
         }
-        else if (this.ParentRemoteDevice is not null)
-            await this.ParentRemoteDevice.SetParameter(ERDM_Parameter.ADD_TAG, tag);
+        return await setRemote(ERDM_Parameter.ADD_TAG, tag);
     }
-    public async Task RemoveTag(string tag)
+    public async Task RemoveTag(string tag) => await TryRemoveTag(tag);
+
+    /// <summary>Removes <paramref name="tag"/> (REMOVE_TAG); a remote device reads its tags again afterwards. <c>false</c> if the device does not have it.</summary>
+    public async Task<bool> TryRemoveTag(string tag)
     {
-        if (string.IsNullOrWhiteSpace(tag))
-            throw new System.ArgumentException("Tag can't be null or whitespace.", nameof(tag));
-        if (!validateTag(tag))
-            throw new System.ArgumentOutOfRangeException(nameof(tag), "Tag must not exceed 32 characters.");
+        checkTag(tag);
         if (this.ParentGeneratedDevice is not null)
         {
-            if (tags.Contains(tag))
+            lock (sync)
             {
-                tags.Remove(tag);
-                if (this.ParentGeneratedDevice is not null)
-                    this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.LIST_TAGS, tags.ToArray());
+                if (!tags.Remove(tag))
+                    return false;
+                this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.LIST_TAGS, tags.ToArray());
             }
+            return true;
         }
-        else if (this.ParentRemoteDevice is not null)
-            await this.ParentRemoteDevice.SetParameter(ERDM_Parameter.REMOVE_TAG, tag);
+        return await setRemote(ERDM_Parameter.REMOVE_TAG, tag);
     }
     public async Task<bool> CheckTag(string tag)
     {
-        if (string.IsNullOrWhiteSpace(tag))
-            throw new System.ArgumentException("Tag can't be null or whitespace.", nameof(tag));
-        if (!validateTag(tag))
-            throw new System.ArgumentOutOfRangeException(nameof(tag), "Tag must not exceed 32 characters.");
+        checkTag(tag);
 
         if (this.ParentGeneratedDevice is not null)
-            return tags.Contains(tag);
+        {
+            lock (sync)
+                return tags.Contains(tag);
+        }
         else if (this.ParentRemoteDevice is not null)
         {
             var result = await this.ParentRemoteDevice.RequestParameterWithPayload(ERDM_Command.GET_COMMAND, ERDM_Parameter.CHECK_TAG, tag);
@@ -330,16 +225,37 @@ public sealed class TagsModule : AbstractParameterIDModule
         }
         return false;
     }
-    public async Task ClearTags()
+    public async Task ClearTags() => await TryClearTags();
+
+    /// <summary>Removes all tags (CLEAR_TAGS); a remote device reads its tags again afterwards.</summary>
+    public async Task<bool> TryClearTags()
     {
-        tags.Clear();
         if (this.ParentGeneratedDevice is not null)
-            this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.LIST_TAGS, tags.ToArray());
-        else if (this.ParentRemoteDevice is not null)
-            await this.ParentRemoteDevice.RequestParameter(ERDM_Command.SET_COMMAND, ERDM_Parameter.CLEAR_TAGS);
+        {
+            lock (sync)
+            {
+                tags.Clear();
+                this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.LIST_TAGS, tags.ToArray());
+            }
+            return true;
+        }
+        // the tags of a remote device are kept by the device, the module only reads them
+        return await setRemote(ERDM_Parameter.CLEAR_TAGS, null);
     }
-    private bool validateTag(string tag)
+
+    private async Task<bool> setRemote(ERDM_Parameter parameter, string tag)
     {
-        return tag.Length <= 32;
+        if (this.ParentRemoteDevice is null)
+            return false;
+        bool ok = tag is null
+            ? await this.ParentRemoteDevice.SetParameter(parameter)
+            : await this.ParentRemoteDevice.SetParameter(parameter, tag);
+        if (ok)
+            await this.ParentRemoteDevice.RequestParameter(ERDM_Command.GET_COMMAND, ERDM_Parameter.LIST_TAGS);
+        return ok;
+    }
+    private static bool validateTag(string tag)
+    {
+        return Encoding.UTF8.GetByteCount(tag) <= MAX_TAG_BYTES;
     }
 }

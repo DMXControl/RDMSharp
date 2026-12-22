@@ -80,11 +80,7 @@ public class Interface : INotifyPropertyChanged, IEquatable<Interface>
 
             staticIP = value;
             this.PropertyChanged?.InvokeFailSafe(this, new PropertyChangedEventArgs(nameof(StaticIP)));
-            if (!dhcp)
-            {
-                currentIP_DHCPStatus = ERDM_DHCPStatusMode.INACTIVE;
-                CurrentIP = staticIP;
-            }
+            useConfiguredAddress();
         }
     }
 
@@ -99,11 +95,7 @@ public class Interface : INotifyPropertyChanged, IEquatable<Interface>
 
             staticSubnetMask = value;
             this.PropertyChanged?.InvokeFailSafe(this, new PropertyChangedEventArgs(nameof(StaticSubnetMask)));
-            if (!dhcp)
-            {
-                currentIP_DHCPStatus = ERDM_DHCPStatusMode.INACTIVE;
-                CurrentSubnetMask = staticSubnetMask;
-            }
+            useConfiguredAddress();
         }
     }
 
@@ -135,10 +127,7 @@ public class Interface : INotifyPropertyChanged, IEquatable<Interface>
 
             dhcp = value;
             if (!value)
-            {
-                CurrentIP = StaticIP;
-                CurrentSubnetMask = StaticSubnetMask;
-            }
+                useConfiguredAddress();
             this.PropertyChanged?.InvokeFailSafe(this, new PropertyChangedEventArgs(nameof(DHCP)));
         }
     }
@@ -156,6 +145,21 @@ public class Interface : INotifyPropertyChanged, IEquatable<Interface>
         }
     }
 
+
+    /// <summary>
+    /// The interface has a DHCP client. Without one GET IPV4_DHCP_MODE answers disabled and SET IPV4_DHCP_MODE is NR_ACTION_NOT_SUPPORTED
+    /// (E1.37-2 4.4).
+    /// </summary>
+    public virtual bool SupportsDHCP => true;
+
+    /// <summary>
+    /// The interface can take a link local address. Without it GET IPV4_ZEROCONF_MODE answers disabled and SET IPV4_ZEROCONF_MODE is
+    /// NR_ACTION_NOT_SUPPORTED (E1.37-2 4.5).
+    /// </summary>
+    public virtual bool SupportsZeroConf => true;
+
+    /// <summary>The interface of a remote device: its values are the ones the device reports.</summary>
+    internal bool MirrorsRemoteDevice { get; init; }
 
     public Interface(in uint interfaceId, in EARP_HardwareTypes hardwareType)
     {
@@ -190,8 +194,39 @@ public class Interface : INotifyPropertyChanged, IEquatable<Interface>
         StaticSubnetMask = staticSubnetMask;
 
         this.StaticIPChanged?.InvokeFailSafe(this, EventArgs.Empty);
-        if (!dhcp)
-            this.SetCurrentIP(staticIP, staticSubnetMask, false);
+        if (useConfiguredAddress())
+            this.CurrentIPChanged?.InvokeFailSafe(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// The address the configuration gives (E1.37-2 3.5): a configured static address is used, also when DHCP is enabled. Without one
+    /// the DHCP client provides the address (it stays until the client gives one); without DHCP the interface has no address (a link
+    /// local address of Zeroconf is not made here, an interface that makes one sets it).
+    /// </summary>
+    /// <returns><c>true</c> if the current address is the one of the configuration, <c>false</c> if it is left to the DHCP client</returns>
+    private bool useConfiguredAddress()
+    {
+        // the copy of an interface of a remote device shows what the device reports, nothing is derived
+        if (MirrorsRemoteDevice || (staticIP == IPv4Address.Empty && dhcp))
+            return false;
+        CurrentIP_DHCPStatus = ERDM_DHCPStatusMode.INACTIVE;
+        CurrentIP = staticIP;
+        CurrentSubnetMask = staticSubnetMask;
+        return true;
+    }
+
+    /// <summary>
+    /// Takes the configuration a controller set (SET INTERFACE_APPLY_CONFIGURATION, E1.37-2 4.8). An interface that configures real
+    /// hardware overrides it; an exception is answered with NR_HARDWARE_FAULT and the configuration stays pending.
+    /// </summary>
+    public virtual void ApplyConfiguration(bool dhcp, bool zeroConf, IPv4Address staticIP, byte staticSubnetMask)
+    {
+        if (staticSubnetMask > 32)
+            throw new ArgumentOutOfRangeException(nameof(staticSubnetMask), "Subnet mask must be between 0 and 32");
+        ZeroConf = zeroConf;
+        DHCP = dhcp;
+        if (staticIP != StaticIP || staticSubnetMask != StaticSubnetMask)
+            SetStaticIP(staticIP, staticSubnetMask);
     }
     protected void SetCurrentIP(in IPv4Address currentIP, in byte currentSubnetMask, in bool isGivenByDHCP)
     {
@@ -228,7 +263,7 @@ public class Interface : INotifyPropertyChanged, IEquatable<Interface>
 
     public override bool Equals(object obj)
     {
-        return Equals(obj as Sensor);
+        return Equals(obj as Interface);
     }
 
     public bool Equals(Interface other)
@@ -266,7 +301,7 @@ public class Interface : INotifyPropertyChanged, IEquatable<Interface>
 #else
         int hashCode = 1916557166;
         hashCode = hashCode * -1521134295 + InterfaceId.GetHashCode();
-        hashCode = hashCode * -1521134295 + Lable.GetHashCode();
+        hashCode = hashCode * -1521134295 + (Lable?.GetHashCode() ?? 0);
         hashCode = hashCode * -1521134295 + DefaultIP.GetHashCode();
         hashCode = hashCode * -1521134295 + DefaultSubnetMask.GetHashCode();
         hashCode = hashCode * -1521134295 + StaticIP.GetHashCode();

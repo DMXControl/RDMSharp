@@ -10,7 +10,9 @@ namespace RDMSharp.RDM.Device.Module;
 /// <list type="bullet">
 /// <item>A device can support a part of them only (e.g. DIMMER_INFO and MAXIMUM_LEVEL): the value of a parameter it does not
 /// support stays <c>null</c>.</item>
-/// <item>The levels are raw values in the resolution of <see cref="RDMDimmerInfo.LevelsResolution"/>, the limits are inclusive.</item>
+/// <item>The levels are 16-bit values, the limits are inclusive. A device with a <see cref="RDMDimmerInfo.LevelsResolution"/> of
+/// fewer than 16 bits uses the most significant bits: a generated device truncates the lower bits of a SET, so a GET returns them
+/// as 0 (E1.37-1 4.2).</item>
 /// <item>On a generated device a SET outside the limits is answered with DATA_OUT_OF_RANGE. Without split levels the decreasing
 /// minimum is the increasing one.</item>
 /// </list>
@@ -68,8 +70,8 @@ public sealed class DimmerModule : AbstractParameterIDModule
         _moduleParameters)
     {
         _generatedInfo = info ?? throw new ArgumentNullException(nameof(info));
-        _initialMinimumLevel = normalize(info, minimumLevel ?? new RDMMinimumLevel(info.MinimumLevelLowerLimit, info.MinimumLevelLowerLimit, false));
-        _initialMaximumLevel = maximumLevel ?? info.MaximumLevelUpperLimit;
+        _initialMinimumLevel = toResolution(info, normalize(info, minimumLevel ?? new RDMMinimumLevel(info.MinimumLevelLowerLimit, info.MinimumLevelLowerLimit, false)));
+        _initialMaximumLevel = toResolution(info, maximumLevel ?? info.MaximumLevelUpperLimit);
         if (!IsValidMinimumLevel(info, _initialMinimumLevel))
             throw new ArgumentOutOfRangeException(nameof(minimumLevel), $"The minimum level has to be between {info.MinimumLevelLowerLimit} and {info.MinimumLevelUpperLimit}");
         if (!IsValidMaximumLevel(info, _initialMaximumLevel))
@@ -100,6 +102,24 @@ public sealed class DimmerModule : AbstractParameterIDModule
         if (info.MinimumLevelSplitLevelsSupported || level.MinimumLevelDecrease == level.MinimumLevelIncrease)
             return level;
         return new RDMMinimumLevel(level.MinimumLevelIncrease, level.MinimumLevelIncrease, level.OnBelowMinimum);
+    }
+
+    /// <summary>
+    /// E1.37-1 4.2: a device that uses fewer than 16 bits of a level uses the most significant bits, the lower bits of a SET are
+    /// truncated and a GET pads them with 0.
+    /// </summary>
+    private static ushort toResolution(RDMDimmerInfo info, ushort level)
+    {
+        int unusedBits = 16 - Math.Clamp((int)info.LevelsResolution, 1, 16);
+        return (ushort)(level & (0xFFFF << unusedBits));
+    }
+    private static RDMMinimumLevel toResolution(RDMDimmerInfo info, RDMMinimumLevel level)
+    {
+        ushort increase = toResolution(info, level.MinimumLevelIncrease);
+        ushort decrease = toResolution(info, level.MinimumLevelDecrease);
+        if (increase == level.MinimumLevelIncrease && decrease == level.MinimumLevelDecrease)
+            return level;
+        return new RDMMinimumLevel(increase, decrease, level.OnBelowMinimum);
     }
 
     private object valueOf(ERDM_Parameter parameter)
@@ -147,7 +167,7 @@ public sealed class DimmerModule : AbstractParameterIDModule
             case ERDM_Parameter.MINIMUM_LEVEL:
                 if (message.Value is not RDMMinimumLevel minimum)
                     return response(message, ERDM_NackReason.FORMAT_ERROR);
-                minimum = normalize(info, minimum);
+                minimum = toResolution(info, normalize(info, minimum));
                 if (!IsValidMinimumLevel(info, minimum))
                     return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
                 ParentGeneratedDevice?.setParameterValue(ERDM_Parameter.MINIMUM_LEVEL, minimum);
@@ -165,6 +185,7 @@ public sealed class DimmerModule : AbstractParameterIDModule
                 {
                     return response(message, ERDM_NackReason.FORMAT_ERROR);
                 }
+                maximum = toResolution(info, maximum);
                 if (!IsValidMaximumLevel(info, maximum))
                     return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
                 ParentGeneratedDevice?.setParameterValue(ERDM_Parameter.MAXIMUM_LEVEL, maximum);
@@ -190,6 +211,9 @@ public sealed class DimmerModule : AbstractParameterIDModule
         if (Info is RDMDimmerInfo info)
         {
             level = normalize(info, level);
+            // the remote device truncates itself, it gets the level as given
+            if (ParentGeneratedDevice is not null)
+                level = toResolution(info, level);
             if (!IsValidMinimumLevel(info, level))
                 throw new ArgumentOutOfRangeException(nameof(increasing), $"The minimum level has to be between {info.MinimumLevelLowerLimit} and {info.MinimumLevelUpperLimit}");
         }
@@ -205,6 +229,8 @@ public sealed class DimmerModule : AbstractParameterIDModule
 
     public async Task<bool> SetMaximumLevel(ushort level)
     {
+        if (ParentGeneratedDevice is not null && Info is RDMDimmerInfo resolution)
+            level = toResolution(resolution, level);
         if (Info is RDMDimmerInfo info && !IsValidMaximumLevel(info, level))
             throw new ArgumentOutOfRangeException(nameof(level), $"The maximum level has to be between {info.MaximumLevelLowerLimit} and {info.MaximumLevelUpperLimit}");
         if (ParentGeneratedDevice is not null)

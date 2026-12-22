@@ -96,6 +96,15 @@ public abstract class AbstractRDMCache : IDisposable
         if (obj == null)
             return;
 
+        // a list of items (e.g. LIST_INTERFACES): a property of the item names the parameters read per item, the list itself is the value
+        if (obj is Array array)
+        {
+            foreach (var p in array.GetType().GetElementType().GetProperties())
+                foreach (var item in p.GetCustomAttributes<DataTreeObjectDependeciePropertyAttribute>())
+                    parameterValuesDependeciePropertyBag.AddOrUpdate(item.Bag, array, (o1, o2) => array);
+            return;
+        }
+
         foreach (var p in obj.GetType().GetProperties().Where(p => p.GetCustomAttributes<DataTreeObjectDependeciePropertyAttribute>().Any()).ToList())
         {
             object value = p.GetValue(obj);
@@ -493,6 +502,18 @@ public abstract class AbstractRDMCache : IDisposable
         return read;
     }
 
+    /// <summary>The value that names the indices of <paramref name="parameter"/> (e.g. LIST_INTERFACES for INTERFACE_LABEL), read by this cache.</summary>
+    internal KeyValuePair<DataTreeObjectDependeciePropertyBag, object> FindOwnDependency(ERDM_Parameter parameter, string name)
+    {
+        return parameterValuesDependeciePropertyBag?.FirstOrDefault(bag => bag.Key.Parameter == parameter && bag.Key.Command == Metadata.JSON.Command.ECommandDublicate.GetRequest && string.Equals(bag.Key.Name, name)) ?? default;
+    }
+
+    /// <summary>The value that names the indices of <paramref name="parameter"/>; a device also finds the ones its device model read.</summary>
+    protected virtual KeyValuePair<DataTreeObjectDependeciePropertyBag, object> findDependency(ERDM_Parameter parameter, string name)
+    {
+        return FindOwnDependency(parameter, name);
+    }
+
     protected async Task<RequestResult> requestGetParameterWithPayload(ParameterBag parameterBag, MetadataJSONObjectDefine define, UID uid, SubDevice subDevice, object i = null)
     {
         if (transferSteps.Contains(MetadataFactory.PayloadParameterOf(parameterBag.ManufacturerID, parameterBag.PID)))
@@ -504,7 +525,7 @@ public abstract class AbstractRDMCache : IDisposable
             try
             {
                 string name = intType.Name;
-                var depBag = parameterValuesDependeciePropertyBag.FirstOrDefault(bag => bag.Key.Parameter == parameterBag.PID && bag.Key.Command == Metadata.JSON.Command.ECommandDublicate.GetRequest && string.Equals(bag.Key.Name, name));
+                var depBag = findDependency(parameterBag.PID, name);
                 object dependecyValue = depBag.Value;
                 switch (parameterBag.PID)
                 {

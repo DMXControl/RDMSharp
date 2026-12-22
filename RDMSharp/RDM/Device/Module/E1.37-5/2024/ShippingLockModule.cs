@@ -1,4 +1,5 @@
-﻿using System.Threading.Tasks;
+﻿using System.Linq;
+using System.Threading.Tasks;
 
 namespace RDMSharp.RDM.Device.Module;
 
@@ -19,7 +20,27 @@ public sealed class ShippingLockModule : AbstractSimpleEnumParameterIDModule<ERD
     /// <summary>
     /// <c>true</c> if the lock can be operated by SHIPPING_LOCK SET, <c>false</c> if the device only reports the state of a sensor.
     /// </summary>
-    public bool RemotelyOperable { get; }
+    public bool RemotelyOperable
+    {
+        get
+        {
+            // a remote device tells it with its supported parameters (SUPPORTED_PARAMETERS_ENHANCED) or a NACK of the SET
+            if (ParentRemoteDevice is not null)
+                return !unsupported(ParentRemoteDevice).HasFlag(ERDM_CommandClass.SET);
+            return remotelyOperable;
+        }
+    }
+    private readonly bool remotelyOperable;
+
+    private static ERDM_CommandClass unsupported(AbstractRemoteRDMDevice device)
+        => device?.DeviceModel?.GetSupportedParameters()?.FirstOrDefault(p => p.Parameter == _moduleParameter)?.UnsupportedCommandClasses ?? ERDM_CommandClass.NONE;
+
+    /// <summary>The commands the remote device has for SHIPPING_LOCK as far as known; GET and SET until it tells otherwise.</summary>
+    private static ERDM_CommandClass remoteCommandClass(AbstractRemoteRDMDevice device)
+    {
+        var commandClass = (ERDM_CommandClass.GET | ERDM_CommandClass.SET) & ~unsupported(device);
+        return commandClass == ERDM_CommandClass.NONE ? ERDM_CommandClass.GET : commandClass;
+    }
 
     public ERDM_ShippingLockState? ShippingLockState
     {
@@ -39,15 +60,15 @@ public sealed class ShippingLockModule : AbstractSimpleEnumParameterIDModule<ERD
         _moduleParameter,
         remotelyOperable ? ERDM_CommandClass.GET | ERDM_CommandClass.SET : ERDM_CommandClass.GET)
     {
-        RemotelyOperable = remotelyOperable;
+        this.remotelyOperable = remotelyOperable;
     }
     public ShippingLockModule(AbstractRemoteRDMDevice remoteDevice) : base(
         remoteDevice,
         _moduleName,
         _moduleParameter,
-        ERDM_CommandClass.GET | ERDM_CommandClass.SET)
+        remoteCommandClass(remoteDevice))
     {
-        RemotelyOperable = true;
+        remotelyOperable = SupportedCommandClass.HasFlag(ERDM_CommandClass.SET);
     }
 
     protected override void OnPropertyChanged(string propertyName = null)

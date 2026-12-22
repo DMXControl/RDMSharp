@@ -100,16 +100,13 @@ public class TestStatusMessagesModule
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.STATUS_MESSAGES));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(18));
+            // E1.20 10.3.2: the delivered messages are cleared from the queue, only the new one is sent
+            Assert.That(response.ParameterData, Has.Length.EqualTo(9));
             Assert.That(response.Value, Is.TypeOf(typeof(RDMStatusMessage[])));
         }
         statusMessages = (RDMStatusMessage[])response.Value;
-        Assert.That(statusMessages, Has.Length.EqualTo(2));
-        using (Assert.EnterMultipleScope())
-        {
-            Assert.That(statusMessages[0], Is.EqualTo(generated.StatusMessages[0]));
-            Assert.That(statusMessages[1], Is.EqualTo(generated.StatusMessages[1]));
-        }
+        Assert.That(statusMessages, Has.Length.EqualTo(1));
+        Assert.That(statusMessages[0], Is.EqualTo(generated.StatusMessages[1]));
         #endregion
 
         #region Test Overflow
@@ -140,8 +137,9 @@ public class TestStatusMessagesModule
         }
         statusMessages = (RDMStatusMessage[])response.Value;
         Assert.That(statusMessages, Has.Length.EqualTo(25));
+        // the two errors were delivered before, the advisories follow them
         for (int i = 0; i < 25; i++)
-            Assert.That(statusMessages[i], Is.EqualTo(generated.StatusMessages[i]));
+            Assert.That(statusMessages[i], Is.EqualTo(generated.StatusMessages[i + 2]));
 
         response = generated.ProcessRequestMessage_Internal(request);
 
@@ -154,13 +152,13 @@ public class TestStatusMessagesModule
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.STATUS_MESSAGES));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(9 * 7));
+            Assert.That(response.ParameterData, Has.Length.EqualTo(9 * 5));
             Assert.That(response.Value, Is.TypeOf(typeof(RDMStatusMessage[])));
         }
         statusMessages = (RDMStatusMessage[])response.Value;
-        Assert.That(statusMessages, Has.Length.EqualTo(7));
-        for (int i = 0; i < 7; i++)
-            Assert.That(statusMessages[i], Is.EqualTo(generated.StatusMessages[i + 25]));
+        Assert.That(statusMessages, Has.Length.EqualTo(5));
+        for (int i = 0; i < 5; i++)
+            Assert.That(statusMessages[i], Is.EqualTo(generated.StatusMessages[i + 27]));
         #endregion
 
         #region Test GET_LAST_MESSAGE
@@ -175,13 +173,13 @@ public class TestStatusMessagesModule
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.STATUS_MESSAGES));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(9 * 7));
+            Assert.That(response.ParameterData, Has.Length.EqualTo(9 * 5));
             Assert.That(response.Value, Is.TypeOf(typeof(RDMStatusMessage[])));
         }
         statusMessages = (RDMStatusMessage[])response.Value;
-        Assert.That(statusMessages, Has.Length.EqualTo(7));
-        for (int i = 0; i < 7; i++)
-            Assert.That(statusMessages[i], Is.EqualTo(generated.StatusMessages[i + 25]));
+        Assert.That(statusMessages, Has.Length.EqualTo(5));
+        for (int i = 0; i < 5; i++)
+            Assert.That(statusMessages[i], Is.EqualTo(generated.StatusMessages[i + 27]));
         #endregion
 
         #region Test filtering by status type
@@ -196,11 +194,8 @@ public class TestStatusMessagesModule
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.STATUS_MESSAGES));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(18));
+            Assert.That(response.ParameterData, Has.Length.EqualTo(0), "the errors were delivered");
         }
-        statusMessages = (RDMStatusMessage[])response.Value;
-        for (int i = 0; i < 2; i++)
-            Assert.That(statusMessages[i], Is.EqualTo(generated.StatusMessages[i]));
         #endregion
 
         #region Test Cleared Status Messages
@@ -216,12 +211,11 @@ public class TestStatusMessagesModule
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.STATUS_MESSAGES));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(18));
+            Assert.That(response.ParameterData, Has.Length.EqualTo(9), "only the cleared message, it changed");
         }
         statusMessages = (RDMStatusMessage[])response.Value;
         Assert.That(statusMessages[0].EStatusType, Is.EqualTo(ERDM_Status.ERROR_CLEARED));
-        for (int i = 0; i < 2; i++)
-            Assert.That(statusMessages[i], Is.EqualTo(generated.StatusMessages[i]));
+        Assert.That(statusMessages[0], Is.EqualTo(generated.StatusMessages[0]));
         #endregion
 
         #region Test Remove Status Messages

@@ -117,6 +117,9 @@ public sealed class NackDescriptionModule : AbstractParameterIDModule
         {
             if (message.PDL != 2 || message.Value is not ushort reason)
                 return response(message, ERDM_NackReason.FORMAT_ERROR);
+            // E1.20-2025 10.4.6: only the manufacturer specific reasons (0x8000-0xFFFF) are described, any other is out of range
+            if (reason < 0x8000)
+                return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
             string text = Describe((ERDM_NackReason)reason);
             if (text is null)
                 return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);

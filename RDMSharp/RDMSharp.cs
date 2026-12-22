@@ -49,7 +49,6 @@ public class RDMSharp
     public bool RequestReceived(RDMMessage request, out RDMMessage response)
     {
         RDMMessage _response = null;
-        var e = new RequestReceivedEventArgs(request);
         var handlers = RequestReceivedEvent?.GetInvocationList() ?? Array.Empty<Delegate>();
 
         // Parallel ausführen, aber Reihenfolge der Responses beachten
@@ -59,12 +58,15 @@ public class RDMSharp
         };
         Parallel.ForEach(handlers, parallelOptions, (handler, state) =>
         {
+            // every handler gets its own arguments: the handlers run at the same time, a device that does not answer must not
+            // overwrite (or clear) the answer of the device the request is for
+            var e = new RequestReceivedEventArgs(request);
             handler.InvokeFailSafe(this, e);
             if (e.Response is not null)
             {
                 if (request.Command != ERDM_Command.DISCOVERY_COMMAND || request.DestUID.IsBroadcast)
                 {
-                    _response = e.Response;
+                    Interlocked.CompareExchange(ref _response, e.Response, null);
                     state.Stop(); // Beende Parallel.ForEach, wenn eine Response gefunden wurde
                 }
             }

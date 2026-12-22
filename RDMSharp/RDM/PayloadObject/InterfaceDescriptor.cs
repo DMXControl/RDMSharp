@@ -21,6 +21,16 @@ public class InterfaceDescriptor : AbstractRDMPayloadObject
         this._HardwareType = (ushort)hardwareType;
     }
 
+    /// <summary>
+    /// The Interface Identifiers of LIST_INTERFACES are the ones the indexed GETs of an interface ask for (E1.37-2 4.1: 1 to 0xFFFFFF00,
+    /// not contiguous). The list is the payload itself, so the identifier of an item names them.
+    /// </summary>
+    [DataTreeObjectDependecieProperty("id", nameof(InterfaceId), ERDM_Parameter.INTERFACE_LABEL, Command.ECommandDublicate.GetRequest)]
+    [DataTreeObjectDependecieProperty("id", nameof(InterfaceId), ERDM_Parameter.INTERFACE_HARDWARE_ADDRESS_TYPE, Command.ECommandDublicate.GetRequest)]
+    [DataTreeObjectDependecieProperty("id", nameof(InterfaceId), ERDM_Parameter.IPV4_DHCP_MODE, Command.ECommandDublicate.GetRequest)]
+    [DataTreeObjectDependecieProperty("id", nameof(InterfaceId), ERDM_Parameter.IPV4_ZEROCONF_MODE, Command.ECommandDublicate.GetRequest)]
+    [DataTreeObjectDependecieProperty("id", nameof(InterfaceId), ERDM_Parameter.IPV4_CURRENT_ADDRESS, Command.ECommandDublicate.GetRequest)]
+    [DataTreeObjectDependecieProperty("id", nameof(InterfaceId), ERDM_Parameter.IPV4_STATIC_ADDRESS, Command.ECommandDublicate.GetRequest)]
     [DataTreeObjectProperty("id", 0)]
     public uint InterfaceId { get; private set; }
     [DataTreeObjectProperty("hardware_type", 1)]

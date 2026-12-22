@@ -18,7 +18,7 @@ public sealed class SoftwareVersionModule : AbstractParameterIDModule
         {
             if (ParentRemoteDevice is not null)
             {
-                if (ParentDevice.GetAllParameterValues().TryGetValue(ERDM_Parameter.DEVICE_INFO, out object res))
+                if (ParentDevice.TryGetParameterValue(ERDM_Parameter.DEVICE_INFO, out object res))
                     return ((RDMDeviceInfo)res).SoftwareVersionId;
             }
             return _softwareVersionId;
@@ -34,7 +34,7 @@ public sealed class SoftwareVersionModule : AbstractParameterIDModule
         {
             if (ParentGeneratedDevice is null && ParentRemoteDevice is null)
                 return _softwareVersionLabel;
-            if (ParentDevice.GetAllParameterValues().TryGetValue(ERDM_Parameter.SOFTWARE_VERSION_LABEL, out object res))
+            if (ParentDevice.TryGetParameterValue(ERDM_Parameter.SOFTWARE_VERSION_LABEL, out object res))
                 return (string)res;
             return _softwareVersionLabel;
         }

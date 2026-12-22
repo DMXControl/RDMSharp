@@ -6,7 +6,7 @@ namespace RDMSharp.RDM.Device.Module;
 /// <summary>
 /// BROKER_STATUS (E1.33 7.6.4): the state of a Broker: DISABLED, ACTIVE or STANDBY (another Broker serves the Scope), and whether it can
 /// be switched by SET. A SET takes DISABLED or ACTIVE; STANDBY is answered with DATA_OUT_OF_RANGE, a SET of a Broker that does not allow it
-/// with UNSUPPORTED_COMMAND_CLASS.
+/// with ACTION_NOT_SUPPORTED.
 /// </summary>
 public sealed class BrokerStatusModule : AbstractParameterIDModule
 {
@@ -24,7 +24,7 @@ public sealed class BrokerStatusModule : AbstractParameterIDModule
     {
         get
         {
-            if (ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.BROKER_STATUS, out object value) == true && value is GetBrokerStatusResponse status)
+            if (ParentDevice?.TryGetParameterValue(ERDM_Parameter.BROKER_STATUS, out object value) == true && value is GetBrokerStatusResponse status)
                 return status;
             return ParentRemoteDevice is null ? _status : null;
         }
@@ -77,7 +77,7 @@ public sealed class BrokerStatusModule : AbstractParameterIDModule
             if (message.PDL != 1 || message.Value is not ERDM_BrokerStatus state)
                 return response(message, ERDM_NackReason.FORMAT_ERROR);
             if (!_status.SetAllowed)
-                return response(message, ERDM_NackReason.UNSUPPORTED_COMMAND_CLASS);
+                return response(message, ERDM_NackReason.ACTION_NOT_SUPPORTED);
             if (state != ERDM_BrokerStatus.DISABLED && state != ERDM_BrokerStatus.ACTIVE)
                 return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
             setState(state);

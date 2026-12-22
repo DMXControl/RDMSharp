@@ -1,5 +1,9 @@
-﻿using RDMSharp.Metadata;
+﻿using Microsoft.Extensions.Logging;
+using RDMSharp.Metadata;
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace RDMSharp.RDM.Device.Module;
@@ -11,6 +15,32 @@ public sealed class FactoryDefaultsModule : AbstractParameterIDModule
     private const ERDM_Parameter _moduleParameter = ERDM_Parameter.FACTORY_DEFAULTS;
 
     public override string DisplayName => _moduleDisplayName;
+
+    /// <summary>The user settings: a change of one of them means the device is no longer at its factory defaults.</summary>
+    private static readonly ERDM_Parameter[] userSettings = new ERDM_Parameter[]
+    {
+        ERDM_Parameter.DMX_PERSONALITY,
+        ERDM_Parameter.DMX_START_ADDRESS,
+        ERDM_Parameter.DMX_STARTUP_MODE,
+        ERDM_Parameter.DISPLAY_INVERT,
+        ERDM_Parameter.PAN_INVERT,
+        ERDM_Parameter.TILT_INVERT,
+        ERDM_Parameter.DEVICE_UNIT_NUMBER,
+        ERDM_Parameter.DEVICE_LABEL,
+        ERDM_Parameter.CURVE,
+        ERDM_Parameter.MODULATION_FREQUENCY,
+        ERDM_Parameter.OUTPUT_RESPONSE_TIME,
+        ERDM_Parameter.DISPLAY_LEVEL,
+        ERDM_Parameter.IDENTIFY_TIMEOUT,
+        ERDM_Parameter.MAXIMUM_LEVEL,
+        ERDM_Parameter.MINIMUM_LEVEL,
+        ERDM_Parameter.PAN_TILT_SWAP,
+    };
+
+    protected override IEnumerable<ERDM_Parameter> ObservedParameters => userSettings.Append(_moduleParameter);
+
+    /// <summary>The first value of each user setting of the generated device: the value it is built with, its factory default.</summary>
+    private readonly ConcurrentDictionary<ERDM_Parameter, object> factoryValues = new ConcurrentDictionary<ERDM_Parameter, object>();
 
     private bool factoryDefaults;
     public bool FactoryDefaults
@@ -43,34 +73,24 @@ public sealed class FactoryDefaultsModule : AbstractParameterIDModule
 
     protected override void OnParentGeneratedDeviceChanged(AbstractGeneratedRDMDevice device)
     {
+        // the modules before this one already set their values
+        foreach (var parameter in userSettings)
+            if (device.TryGetParameterValue(parameter, out object value) && value is not null)
+                factoryValues.TryAdd(parameter, value);
         ParentGeneratedDevice.setParameterValue(ERDM_Parameter.FACTORY_DEFAULTS, false);
         this.FactoryDefaults = false;
     }
     protected override void ParameterChanged(ERDM_Parameter parameter, object newValue, object index)
     {
-        if (this.ParentGeneratedDevice is not null)
+        if (this.ParentGeneratedDevice is not null && Array.IndexOf(userSettings, parameter) >= 0)
         {
-            switch (parameter)
+            // the first value of a module after this one is its factory default as well
+            if (newValue is not null && index is null)
+                factoryValues.TryAdd(parameter, newValue);
+            if (!restoring)
             {
-                case ERDM_Parameter.DMX_PERSONALITY:
-                case ERDM_Parameter.DMX_START_ADDRESS:
-                case ERDM_Parameter.DMX_STARTUP_MODE:
-                case ERDM_Parameter.DISPLAY_INVERT:
-                case ERDM_Parameter.PAN_INVERT:
-                case ERDM_Parameter.TILT_INVERT:
-                case ERDM_Parameter.DEVICE_UNIT_NUMBER:
-                case ERDM_Parameter.DEVICE_LABEL:
-                case ERDM_Parameter.CURVE:
-                case ERDM_Parameter.MODULATION_FREQUENCY:
-                case ERDM_Parameter.OUTPUT_RESPONSE_TIME:
-                case ERDM_Parameter.DISPLAY_LEVEL:
-                case ERDM_Parameter.IDENTIFY_TIMEOUT:
-                case ERDM_Parameter.MAXIMUM_LEVEL:
-                case ERDM_Parameter.MINIMUM_LEVEL:
-                case ERDM_Parameter.PAN_TILT_SWAP:
-                    ParentGeneratedDevice.setParameterValue(ERDM_Parameter.FACTORY_DEFAULTS, false);
-                    this.FactoryDefaults = false;
-                    break;
+                ParentGeneratedDevice.setParameterValue(ERDM_Parameter.FACTORY_DEFAULTS, false);
+                this.FactoryDefaults = false;
             }
         }
         switch (parameter)
@@ -109,7 +129,7 @@ public sealed class FactoryDefaultsModule : AbstractParameterIDModule
                     if (message.SourceUID.Equals(new UID(0xeeee, 0xf0f0f0f0)))
                         throw new System.Exception("Simulated hardware fault for testing purposes.");
 #endif
-                    _ = this.SetFactoryDefaults();
+                    restoreFactoryDefaults();
                     return new RDMMessage()
                     {
                         SourceUID = message.DestUID,
@@ -151,9 +171,49 @@ public sealed class FactoryDefaultsModule : AbstractParameterIDModule
         }
         else if (ParentGeneratedDevice is not null)
         {
-            ParentGeneratedDevice.setParameterValue(ERDM_Parameter.FACTORY_DEFAULTS, true);
+            restoreFactoryDefaults();
             return true;
         }
         return false;
+    }
+
+    private volatile bool restoring;
+
+    /// <summary>
+    /// E1.20 10.5.6: the device sets its user settings back to the factory defaults. Every module sets back what it knows
+    /// (<see cref="AbstractParameterIDModule.RestoreFactoryDefault"/>), a user setting no module set back gets the value the device was built with.
+    /// </summary>
+    private void restoreFactoryDefaults()
+    {
+        var device = ParentGeneratedDevice;
+        restoring = true;
+        try
+        {
+            foreach (var module in device.Modules.OfType<AbstractParameterIDModule>())
+            {
+                if (ReferenceEquals(module, this))
+                    continue;
+                try
+                {
+                    module.RestoreFactoryDefault();
+                }
+                catch (Exception ex)
+                {
+                    Logger?.LogError(ex, $"Error restoring the factory default of module {module.Name}");
+                }
+            }
+            foreach (var pair in factoryValues)
+            {
+                if (device.TryGetParameterValue(pair.Key, out object current) && Equals(current, pair.Value))
+                    continue;
+                device.setParameterValue(pair.Key, pair.Value);
+            }
+        }
+        finally
+        {
+            restoring = false;
+        }
+        device.setParameterValue(ERDM_Parameter.FACTORY_DEFAULTS, true);
+        this.FactoryDefaults = true;
     }
 }

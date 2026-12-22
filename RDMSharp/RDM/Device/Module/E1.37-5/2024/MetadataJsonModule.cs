@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 namespace RDMSharp.RDM.Device.Module;
 
 /// <summary>
-/// METADATA_JSON (E1.37-5): a device describes its manufacturer specific parameters as JSON defines.
+/// METADATA_JSON (E1.37-5 5.4): a device describes its manufacturer specific parameters as JSON defines.
 /// <list type="bullet">
 /// <item>Generated device: delivers the given JSON defines (GET METADATA_JSON with the PID of the parameter).</item>
 /// <item>Remote device: registers every define the device delivers in the <see cref="MetadataFactory"/>
@@ -37,6 +37,8 @@ public sealed class MetadataJsonModule : AbstractParameterIDModule
 
     private readonly ConcurrentDictionary<ERDM_Parameter, bool> _registeredParameters = new ConcurrentDictionary<ERDM_Parameter, bool>();
     private readonly ConcurrentDictionary<ERDM_Parameter, string> _rejectedParameters = new ConcurrentDictionary<ERDM_Parameter, string>();
+    // the JSON each parameter was last handled with: the same define comes from the constructor, the cached values and every update
+    private readonly ConcurrentDictionary<ERDM_Parameter, string> _handledJson = new ConcurrentDictionary<ERDM_Parameter, string>();
 
     /// <summary>The JSON defines a generated device delivers.</summary>
     public IReadOnlyCollection<RDMMetadataJson> MetadataJsons => _generatedMetadataJsons;
@@ -77,7 +79,7 @@ public sealed class MetadataJsonModule : AbstractParameterIDModule
         _moduleParameter)
     {
         // the model of the device is requested before the modules exist, so its JSON defines are already there
-        if (ParentRemoteDevice.GetAllParameterValues().TryGetValue(ERDM_Parameter.METADATA_JSON, out object values))
+        if (ParentRemoteDevice.TryGetParameterValue(ERDM_Parameter.METADATA_JSON, out object values))
             registerAll(values);
     }
 
@@ -127,6 +129,10 @@ public sealed class MetadataJsonModule : AbstractParameterIDModule
     {
         // the module of a remote device exists after the DEVICE_INFO of the device was requested
         var device = ParentRemoteDevice;
+        // a define is registered (and its value requested) once, again only if the device sends another JSON for it
+        if (_handledJson.TryGetValue(parameter, out string handled) && string.Equals(handled, json, StringComparison.Ordinal))
+            return;
+        _handledJson[parameter] = json;
         if (MetadataFactory.TryAddDefineFromJson(device.UID, device.DeviceInfo, parameter, json, out var define, out string reason))
         {
             _rejectedParameters.TryRemove(parameter, out _);
@@ -153,7 +159,7 @@ public sealed class MetadataJsonModule : AbstractParameterIDModule
         // only a GET without a request payload can be requested like this
         if (!(define.GetRequest?.GetIsEmpty() ?? false))
             return;
-        if (device.GetAllParameterValues().ContainsKey(parameter))
+        if (device.TryGetParameterValue(parameter, out _))
             return;
 
         Task.Run(async () =>

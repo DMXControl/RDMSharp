@@ -183,6 +183,8 @@ public abstract class AbstractFileTransferModule : AbstractParameterIDModule
     protected override void OnParentGeneratedDeviceChanged(AbstractGeneratedRDMDevice device)
     {
         device.setParameterValue(FtcParameters.FileList, fileList);
+        // the failsafe ends a forgotten session also when no request comes any more
+        failsafeTimer = new Timer(_ => checkFailsafe(), null, FailsafeCheckInterval, FailsafeCheckInterval);
     }
 
     protected override void ParameterChanged(ERDM_Parameter parameter, object newValue, object index)
@@ -233,6 +235,23 @@ public abstract class AbstractFileTransferModule : AbstractParameterIDModule
     private readonly object sessionLock = new object();
     private Session session;
 
+    /// <summary>How often a generated device checks whether the open session has to be dropped by the failsafe (Section 8.5).</summary>
+    public static readonly TimeSpan FailsafeCheckInterval = TimeSpan.FromSeconds(10);
+    private Timer failsafeTimer;
+
+    private void checkFailsafe()
+    {
+        try
+        {
+            lock (sessionLock)
+                dropIdleSession();
+        }
+        catch (Exception ex)
+        {
+            Logger?.LogError(ex, "FTC failsafe check failed");
+        }
+    }
+
     public override bool IsHandlingParameter(ERDM_Parameter parameter, ERDM_Command command)
     {
         if (ParentGeneratedDevice is null)
@@ -252,6 +271,9 @@ public abstract class AbstractFileTransferModule : AbstractParameterIDModule
         lock (sessionLock)
         {
             dropIdleSession();
+            // any FTC Parameter Message restarts the 10 minutes of the failsafe, not only the ones of the session (Section 8.5)
+            if (session is not null)
+                session.LastActivity = DateTime.UtcNow;
             var p = FtcParameters;
             var parameter = message.Parameter;
             bool get = message.Command == ERDM_Command.GET_COMMAND, set = message.Command == ERDM_Command.SET_COMMAND;
@@ -326,8 +348,10 @@ public abstract class AbstractFileTransferModule : AbstractParameterIDModule
         FtcInitiateResponse refuse(ERDM_FtcResponseStatus status, uint data, FtcFile file = null)
             => initiateResponse(status, data, request.SessionId, file?.FileId ?? request.FileId, file, request.Download, request.FileSize, 0);
 
+        // a SessionID outside 0x01 - 0xFE (Section 11.1) is answered with ACK and SESSIONID_MISMATCH, not with a NACK (Section 8.8);
+        // the response does not repeat it as a session (it carries none), the ResponseData names it
         if (request.SessionId == 0 || request.SessionId == SessionIdAll)
-            return respond(message, refuse(ERDM_FtcResponseStatus.SESSIONID_MISMATCH, pair(request.SessionId, 0)));
+            return respond(message, initiateResponse(ERDM_FtcResponseStatus.SESSIONID_MISMATCH, pair(request.SessionId, 0), 0, request.FileId, null, request.Download, request.FileSize, 0));
         if (FtcCrc.CalculatePacketCrc(message.ParameterData) != request.PacketCrc
             && files.Any(f => f.Capabilities.HasFlag(ERDM_FtcCapabilities.PROCESS_PACKETCRC)))
             return respond(message, refuse(ERDM_FtcResponseStatus.PACKET_CRC_ERROR, pair(request.PacketCrc, FtcCrc.CalculatePacketCrc(message.ParameterData))));
@@ -1140,6 +1164,8 @@ public abstract class AbstractFileTransferModule : AbstractParameterIDModule
     protected override void OnDispose()
     {
         FileCommitted = null;
+        failsafeTimer?.Dispose();
+        failsafeTimer = null;
     }
 }
 

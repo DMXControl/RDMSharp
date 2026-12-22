@@ -1,8 +1,10 @@
 ﻿using RDMSharp.PayloadObject;
+using RDMSharp.Metadata;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace RDMSharp.RDM.Device.Module;
@@ -54,11 +56,25 @@ public sealed class StatusMessagesModule : AbstractParameterIDModule
     public override string DisplayName => _moduleDisplayName;
 
     private readonly ConcurrentDictionary<int, RDMStatusMessage> statusMessages = new ConcurrentDictionary<int, RDMStatusMessage>();
+    private int lastStatusMessageId = -1;
     public IReadOnlyDictionary<int, RDMStatusMessage> StatusMessages { get { return statusMessages.AsReadOnly(); } }
     public StatusMessagesModule() : base(
         _moduleName,
         _moduleParameters)
     {
+    }
+    /// <summary>
+    /// A generated device that also describes status IDs (STATUS_ID_DESCRIPTION, E1.20 10.3.3), above all its manufacturer specific
+    /// ones (0x8000-0xFFDF). A text is up to 32 bytes.
+    /// </summary>
+    public StatusMessagesModule(IReadOnlyDictionary<ushort, string> statusIdDescriptions) : base(
+        _moduleName,
+        statusIdDescriptions is { Count: > 0 } ? _moduleParameters.Append(ERDM_Parameter.STATUS_ID_DESCRIPTION).ToArray() : _moduleParameters)
+    {
+        if (statusIdDescriptions is not null)
+            foreach (var pair in statusIdDescriptions)
+                if (pair.Value is not null)
+                    this.statusIdDescriptions[pair.Key] = pair.Value;
     }
     public StatusMessagesModule(AbstractRemoteRDMDevice remoteDevice) : base(
         remoteDevice,
@@ -176,15 +192,57 @@ public sealed class StatusMessagesModule : AbstractParameterIDModule
             ClearEntries();
         return ok;
     }
+    /// <summary>
+    /// The queue was flushed by CLEAR_STATUS_ID (generated device). E1.20 10.3.4: the device shall report every status condition that
+    /// still persists again afterwards; the application does this here with <see cref="AddStatusMessage"/>.
+    /// </summary>
+    public event EventHandler StatusMessagesCleared;
+
     public override bool IsHandlingParameter(ERDM_Parameter parameter, ERDM_Command command)
     {
+        if (ParentGeneratedDevice is null)
+            return base.IsHandlingParameter(parameter, command);
+
+        // CLEAR_STATUS_ID is SET only; a GET is answered by the device with UNSUPPORTED_COMMAND_CLASS from the define
         if (parameter == ERDM_Parameter.CLEAR_STATUS_ID)
-            return true;
+            return command == ERDM_Command.SET_COMMAND;
+
+        if (parameter == ERDM_Parameter.STATUS_ID_DESCRIPTION)
+            return command == ERDM_Command.GET_COMMAND && SupportedParameters.Contains(ERDM_Parameter.STATUS_ID_DESCRIPTION);
 
         return base.IsHandlingParameter(parameter, command);
     }
+
+    /// <summary>GET STATUS_ID_DESCRIPTION (E1.20 10.3.3) from the texts the module was built with; an ID without text is out of range.</summary>
+    private RDMMessage handleStatusIdDescription(RDMMessage message)
+    {
+        RDMMessage answer;
+        if (message.Value is not ushort id)
+            answer = new RDMMessage(ERDM_NackReason.FORMAT_ERROR);
+        else if (!statusIdDescriptions.TryGetValue(id, out string text) || text is null)
+            answer = new RDMMessage(ERDM_NackReason.DATA_OUT_OF_RANGE);
+        else
+        {
+            var bag = new ParameterBag(ERDM_Parameter.STATUS_ID_DESCRIPTION, ParentGeneratedDevice.UID.ManufacturerID);
+            var branch = DataTreeBranch.FromObject(text, null, bag, ERDM_Command.GET_COMMAND_RESPONSE);
+            answer = new RDMMessage
+            {
+                ParameterData = MetadataFactory.GetResponseMessageData(bag, branch).FirstOrDefault() ?? Array.Empty<byte>()
+            };
+        }
+        answer.SourceUID = message.DestUID;
+        answer.DestUID = message.SourceUID;
+        answer.SubDevice = message.SubDevice;
+        answer.Command = ERDM_Command.GET_COMMAND_RESPONSE;
+        answer.Parameter = message.Parameter;
+        return answer;
+    }
+
     protected override RDMMessage handleRequest(RDMMessage message)
     {
+        if (message.Parameter == ERDM_Parameter.STATUS_ID_DESCRIPTION && message.Command == ERDM_Command.GET_COMMAND)
+            return handleStatusIdDescription(message);
+
         if (message.Parameter == ERDM_Parameter.CLEAR_STATUS_ID)
             if (message.Command == ERDM_Command.SET_COMMAND)
             {
@@ -192,8 +250,11 @@ public sealed class StatusMessagesModule : AbstractParameterIDModule
                 {
                     try
                     {
+                        // E1.20 10.3.4: the queue is flushed, the device answers STATUS_MESSAGES with the empty queue from now on
                         statusMessages?.Clear();
+                        Publish();
                         OnPropertyChanged(nameof(StatusMessages));
+                        StatusMessagesCleared?.InvokeFailSafe(this, EventArgs.Empty);
                     }
                     catch (Exception ex)
                     {
@@ -238,9 +299,9 @@ public sealed class StatusMessagesModule : AbstractParameterIDModule
     }
     public void AddStatusMessage(RDMStatusMessage statusMessage)
     {
-        int id = 0;
-        if (this.statusMessages.Count != 0)
-            id = this.statusMessages.Max(s => s.Key) + 1;
+        // a new ID for every message, also when messages are added from several threads at once; the IDs only grow, so the device
+        // can tell which messages a controller already got
+        int id = Interlocked.Increment(ref lastStatusMessageId);
         if (this.statusMessages.TryAdd(id, statusMessage))
         {
             Publish();

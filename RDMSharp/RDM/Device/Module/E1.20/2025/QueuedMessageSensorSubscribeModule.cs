@@ -23,13 +23,13 @@ public sealed class QueuedMessageSensorSubscribeModule : AbstractParameterIDModu
 
     /// <summary>The numbers of the sensors reported by queued messages, empty until read or if there are none.</summary>
     public byte[] Sensors
-        => ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.QUEUED_MESSAGE_SENSOR_SUBSCRIBE, out object value) == true && value is byte[] sensors
+        => ParentDevice?.TryGetParameterValue(ERDM_Parameter.QUEUED_MESSAGE_SENSOR_SUBSCRIBE, out object value) == true && value is byte[] sensors
             ? sensors : Array.Empty<byte>();
 
     /// <summary>The description of a sensor (SENSOR_DEFINITION), <c>null</c> if not known.</summary>
     public string SensorName(byte sensor)
     {
-        if (ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.SENSOR_DEFINITION, out object value) == true
+        if (ParentDevice?.TryGetParameterValue(ERDM_Parameter.SENSOR_DEFINITION, out object value) == true
             && value is ConcurrentDictionary<object, object> dict && dict.TryGetValue(sensor, out object definition)
             && definition is RDMSensorDefinition d && !string.IsNullOrWhiteSpace(d.Description))
             return d.Description;

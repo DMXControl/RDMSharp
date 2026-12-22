@@ -61,7 +61,7 @@ public sealed class SelfTestsModule : AbstractParameterIDModule
         get
         {
             var result = new SortedDictionary<byte, string>();
-            if (ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.SELF_TEST_DESCRIPTION, out object value) == true
+            if (ParentDevice?.TryGetParameterValue(ERDM_Parameter.SELF_TEST_DESCRIPTION, out object value) == true
                 && value is ConcurrentDictionary<object, object> dict)
                 foreach (var description in dict.Values.OfType<RDMSelfTestDescription>())
                     if (description.SelfTestRequester is not SelfTestOff and not SelfTestAll)
@@ -75,7 +75,7 @@ public sealed class SelfTestsModule : AbstractParameterIDModule
     {
         get
         {
-            if (ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.PERFORM_SELFTEST, out object value) == true && value is bool active)
+            if (ParentDevice?.TryGetParameterValue(ERDM_Parameter.PERFORM_SELFTEST, out object value) == true && value is bool active)
                 return active;
             return null;
         }
@@ -89,7 +89,7 @@ public sealed class SelfTestsModule : AbstractParameterIDModule
     {
         get
         {
-            if (ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.SELFTEST_ENHANCED, out object value) == true)
+            if (ParentDevice?.TryGetParameterValue(ERDM_Parameter.SELFTEST_ENHANCED, out object value) == true)
                 return value as GetSelfTestEnhancedResponse;
             return null;
         }

@@ -790,17 +790,19 @@ public class TestPresetsModule
         }
         #endregion
 
-        #region Test Broadcast (Sub-Device 0xFFFF is allowed for SET)
+        #region Test SUB_DEVICE_ALL_CALL
         {
-            // no response is sent on Broadcast, so only the result is checked
-            send(ERDM_Command.SET_COMMAND, ERDM_Parameter.PRESET_STATUS, buildSetPresetStatusData(2, 40.0, 41.0, 12.0, false), SubDevice.Broadcast);
+            // E1.20 9.2.2: the root ignores a SET to all sub-devices, a device without sub-devices NACKs it with SUB_DEVICE_OUT_OF_RANGE
+            var before = getPresetStatus(2);
+            var response = send(ERDM_Command.SET_COMMAND, ERDM_Parameter.PRESET_STATUS, buildSetPresetStatusData(2, 40.0, 41.0, 12.0, false), SubDevice.Broadcast);
+            Assert.That(response, Is.Not.Null);
+            Assert.That(response!.NackReason, Is.EqualTo(ERDM_NackReason.SUB_DEVICE_OUT_OF_RANGE));
             var status = getPresetStatus(2);
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(status.UpFadeTime, Is.EqualTo(40.0).Within(0.01));
-                Assert.That(status.DownFadeTime, Is.EqualTo(41.0).Within(0.01));
-                Assert.That(status.WaitTime, Is.EqualTo(12.0).Within(0.01));
-                Assert.That(status.EProgrammed, Is.EqualTo(ERDM_PresetProgrammed.PROGRAMMED));
+                Assert.That(status.UpFadeTime, Is.EqualTo(before.UpFadeTime).Within(0.01));
+                Assert.That(status.DownFadeTime, Is.EqualTo(before.DownFadeTime).Within(0.01));
+                Assert.That(status.WaitTime, Is.EqualTo(before.WaitTime).Within(0.01));
             }
         }
         #endregion

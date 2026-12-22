@@ -136,26 +136,90 @@ public class Endpoint : INotifyPropertyChanged, IEquatable<Endpoint>
         }
     }
 
+    // read by the device (answers) and changed by the endpoint at the same time: every access is under the lock
     private readonly HashSet<UID> responders = new HashSet<UID>();
+    private readonly object respondersLock = new object();
+    /// <summary>The responders on the endpoint, a snapshot.</summary>
     public IReadOnlyCollection<UID> Responders
     {
-        get { return responders; }
+        get
+        {
+            lock (respondersLock)
+                return responders.ToArray();
+        }
     }
     protected void AddResponder(UID responder)
     {
-        if (responders.Contains(responder))
-            return;
-        responders.Add(responder);
-        ResponderListChanged++;
-        this.PropertyChanged?.InvokeFailSafe(this, new PropertyChangedEventArgs(nameof(Responders)));
+        addResponder(responder, countChange: true);
     }
     protected void RemoveResponder(UID responder)
     {
-        if (!responders.Contains(responder))
-            return;
-        responders.Remove(responder);
-        ResponderListChanged++;
+        removeResponder(responder, countChange: true);
+    }
+    /// <summary>
+    /// <paramref name="countChange"/>: the endpoint itself changed its list (E1.37-7 6.13: the List Change Number is incremented).
+    /// A controller only follows the list of the device and takes the number from the device.
+    /// </summary>
+    private protected void addResponder(UID responder, bool countChange)
+    {
+        lock (respondersLock)
+        {
+            if (!responders.Add(responder))
+                return;
+        }
+        if (countChange)
+            ResponderListChanged++;
         this.PropertyChanged?.InvokeFailSafe(this, new PropertyChangedEventArgs(nameof(Responders)));
+    }
+    private protected void removeResponder(UID responder, bool countChange)
+    {
+        lock (respondersLock)
+        {
+            if (!responders.Remove(responder))
+                return;
+        }
+        if (countChange)
+            ResponderListChanged++;
+        this.PropertyChanged?.InvokeFailSafe(this, new PropertyChangedEventArgs(nameof(Responders)));
+    }
+    /// <summary>
+    /// What a SET of DISCOVERY_STATE (E1.37-7 6.8, Table A-2) does on a simulated endpoint, which has no line of its own: the
+    /// responders it knows are the ones it finds. A full discovery clears the Endpoint Device List and fills it again, an
+    /// incremental one keeps it. The discovery ends at once: NOT_ACTIVE with the number of responders found as the Device Count.
+    /// DISCOVERY_NOT_ACTIVE only ends a running discovery, a manufacturer specific state is taken as it is.
+    /// </summary>
+    internal void RunDiscovery(ERDM_DiscoveryState state, ushort maxDeviceCount)
+    {
+        if (state != ERDM_DiscoveryState.FULL && state != ERDM_DiscoveryState.INCREMENTAL)
+        {
+            DiscoveryState = state;
+            return;
+        }
+        DiscoveryState = state;
+        UID[] found;
+        lock (respondersLock)
+            found = responders.ToArray();
+        if (state == ERDM_DiscoveryState.FULL && found.Length != 0)
+        {
+            foreach (var uid in found)
+                removeResponder(uid, countChange: false);
+            foreach (var uid in found)
+                addResponder(uid, countChange: false);
+            // the list was cleared and filled again: one change
+            ResponderListChanged++;
+        }
+        DiscoveryStateCount = (ushort)Math.Min(found.Length, maxDeviceCount);
+        DiscoveryState = ERDM_DiscoveryState.NOT_ACTIVE;
+    }
+    /// <summary>The endpoint knows <paramref name="responder"/>: it is on the endpoint or the endpoint has its binding and control fields.</summary>
+    public bool KnowsResponder(UID responder)
+    {
+        lock (respondersLock)
+        {
+            if (responders.Contains(responder))
+                return true;
+        }
+        return bindingControlFields.ContainsKey(responder);
     }
     protected void SetBindingControlField(UID uid, ushort controlField, UID bindingUid)
     {
@@ -213,7 +277,7 @@ public class Endpoint : INotifyPropertyChanged, IEquatable<Endpoint>
 
     public override bool Equals(object obj)
     {
-        return Equals(obj as Sensor);
+        return obj is Endpoint other && Equals(other);
     }
 
     public bool Equals(Endpoint other)
@@ -224,21 +288,13 @@ public class Endpoint : INotifyPropertyChanged, IEquatable<Endpoint>
                Identify == other.Identify;
     }
 
+    /// <summary>
+    /// Only of the Endpoint ID: the other values compared by <see cref="Equals(Endpoint)"/> change while the endpoint is in a
+    /// dictionary or set, its hash code must not (equal endpoints still have the same ID, so the same hash code).
+    /// </summary>
     public override int GetHashCode()
     {
-#if !NETSTANDARD
-        HashCode hash = new HashCode();
-        hash.Add(EndpointId);
-        hash.Add(Lable);
-        hash.Add(Identify);
-        return hash.ToHashCode();
-#else
-        int hashCode = 1916557116;
-        hashCode = hashCode * -1521134295 + EndpointId.GetHashCode();
-        hashCode = hashCode * -1521134295 + Lable.GetHashCode();
-        hashCode = hashCode * -1521134295 + Identify.GetHashCode();
-        return hashCode;
-#endif
+        return EndpointId.GetHashCode();
     }
 
     public readonly struct BindingControlField
@@ -264,12 +320,14 @@ public class RemoteEndpoint : Endpoint
         get { return base.Responders; }
         internal set
         {
-            foreach (UID uid in value)
-                AddResponder(uid);
+            // the list of the device: the List Change Number is the one of the device (ENDPOINT_RESPONDER_LIST_CHANGE), it is not counted here
+            var wanted = new HashSet<UID>(value ?? Array.Empty<UID>());
+            foreach (UID uid in wanted)
+                addResponder(uid, countChange: false);
 
-            foreach (UID uid in base.Responders)
-                if (!value.Contains(uid))
-                    RemoveResponder(uid);
+            foreach (UID uid in base.Responders) // a snapshot: the set can be changed while iterating
+                if (!wanted.Contains(uid))
+                    removeResponder(uid, countChange: false);
         }
     }
 
@@ -285,59 +343,59 @@ public class RemoteEndpoint : Endpoint
     }
     internal new void AddResponder(UID responder)
     {
-        base.AddResponder(responder);
+        addResponder(responder, countChange: false);
     }
     internal new void RemoveResponder(UID responder)
     {
-        base.RemoveResponder(responder);
+        removeResponder(responder, countChange: false);
     }
     public async Task<bool> SetMode(ERDM_EndpointMode mode)
     {
-        if (Mode.HasValue)
+        if (Mode.HasValue && _module is not null)
             return await _module.SetMode(this.EndpointId, mode);
         return false;
     }
     public async Task<bool> SetDiscoveryState(ERDM_DiscoveryState discoveryState)
     {
-        if (DiscoveryState.HasValue)
+        if (DiscoveryState.HasValue && _module is not null)
             return await _module.SetDiscoveryState(this.EndpointId, discoveryState);
         return false;
     }
     public async Task<bool> SetUniverse(ushort universe)
     {
-        if (Universe.HasValue)
+        if (Universe.HasValue && _module is not null)
             return await _module.SetUniverse(this.EndpointId, universe);
         return false;
     }
     public async Task<bool> SetRDMTraffic(bool rdmTraffic)
     {
-        if (RDMTraffic.HasValue)
+        if (RDMTraffic.HasValue && _module is not null)
             return await _module.SetRDMTraffic(this.EndpointId, rdmTraffic);
         return false;
     }
     public async Task<bool> SetIdentify(bool identify)
     {
-        if (Identify.HasValue)
+        if (Identify.HasValue && _module is not null)
             return await _module.SetIdentify(this.EndpointId, identify);
         return false;
     }
     public async Task<bool> SetBackgroundDiscovery(bool backgroundDiscovery)
     {
-        if (BackgroundDiscovery.HasValue)
+        if (BackgroundDiscovery.HasValue && _module is not null)
             return await _module.SetBackgroundDiscovery(this.EndpointId, backgroundDiscovery);
         return false;
     }
     public async Task<bool> SetTiming(byte timing)
     {
-        if (Timing.HasValue)
+        if (Timing.HasValue && _module is not null)
             return await _module.SetTiming(this.EndpointId, timing);
         return false;
     }
     /// <summary>The name of the endpoint, at most 32 characters.</summary>
     public async Task<bool> SetLabel(string label)
-        => await _module.SetLabel(this.EndpointId, label);
+        => _module is not null && await _module.SetLabel(this.EndpointId, label);
 
     /// <summary>The control field and the binding UID the endpoint knows of <paramref name="responder"/>; <c>null</c> without an answer.</summary>
     public async Task<PayloadObject.GetBindingAndControlFieldsResponse> GetBindingControlFields(UID responder)
-        => await _module.GetBindingControlFields(this.EndpointId, responder);
+        => _module is null ? null : await _module.GetBindingControlFields(this.EndpointId, responder);
 }

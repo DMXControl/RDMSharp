@@ -69,7 +69,7 @@ public class TestPackedPidAndControllerFlagModules
 
         answer = request(ERDM_Command.GET_COMMAND, ERDM_Parameter.PACKED_PID_SUB,
             new GetPackedPidSubRequest((ushort)ERDM_Parameter.PACKED_PID_INDEX, 0, 1, 1).ToPayloadData());
-        Assert.That(answer.NackReason, Is.EqualTo(ERDM_NackReason.DATA_OUT_OF_RANGE), "not packable");
+        Assert.That(answer.NackReason, Is.EqualTo(ERDM_NackReason.NR_PACKING_NOT_SUPPORTED), "not packable (E1.20-2025 10.4.7)");
     }
 
     [Test]
@@ -89,7 +89,7 @@ public class TestPackedPidAndControllerFlagModules
 
         set = new RDMPackedPidSub((ushort)ERDM_Parameter.DMX_START_ADDRESS, 0, new RDMPackedPidSubEntry(9, new byte[] { 0x00, 0x0A }));
         answer = request(ERDM_Command.SET_COMMAND, ERDM_Parameter.PACKED_PID_SUB, set.ToPayloadData());
-        Assert.That(answer.NackReason, Is.EqualTo(ERDM_NackReason.SUB_DEVICE_OUT_OF_RANGE));
+        Assert.That(answer.NackReason, Is.EqualTo(ERDM_NackReason.NR_ERROR_IN_PACKED_LIST_TRANSACTION), "an entry fails: the whole list is refused (E1.20-2025 10.4.7)");
     }
 
     [Test]
@@ -108,7 +108,7 @@ public class TestPackedPidAndControllerFlagModules
 
         answer = request(ERDM_Command.GET_COMMAND, ERDM_Parameter.PACKED_PID_INDEX,
             new GetPackedPidIndexRequest((ushort)ERDM_Parameter.DEVICE_LABEL, 0, 1).ToPayloadData());
-        Assert.That(answer.NackReason, Is.EqualTo(ERDM_NackReason.DATA_OUT_OF_RANGE), "no index");
+        Assert.That(answer.NackReason, Is.EqualTo(ERDM_NackReason.NR_PACKING_NOT_SUPPORTED), "no index (E1.20-2025 10.4.8)");
     }
 
     [Test]

@@ -24,7 +24,7 @@ public sealed class DMXPersonalityIdModule : AbstractParameterIDModule
     {
         get
         {
-            if (ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.DMX_PERSONALITY_ID, out object value) == true
+            if (ParentDevice?.TryGetParameterValue(ERDM_Parameter.DMX_PERSONALITY_ID, out object value) == true
                 && value is ConcurrentDictionary<object, object> dict)
                 return dict.Values.OfType<RDMPersonalityId>().OrderBy(i => i.PersonalityId).ToList().AsReadOnly();
             return _generated ?? new List<RDMPersonalityId>().AsReadOnly();
@@ -34,7 +34,7 @@ public sealed class DMXPersonalityIdModule : AbstractParameterIDModule
     /// <summary>The description of a personality (DMX_PERSONALITY_DESCRIPTION), <c>null</c> if not known.</summary>
     public string PersonalityName(byte personality)
     {
-        if (ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.DMX_PERSONALITY_DESCRIPTION, out object value) == true
+        if (ParentDevice?.TryGetParameterValue(ERDM_Parameter.DMX_PERSONALITY_DESCRIPTION, out object value) == true
             && value is ConcurrentDictionary<object, object> dict && dict.TryGetValue(personality, out object description)
             && description is RDMDMXPersonalityDescription d && !string.IsNullOrWhiteSpace(d.Description))
             return d.Description;

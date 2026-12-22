@@ -18,7 +18,7 @@ public sealed class DeviceInfoModule : AbstractParameterIDModule
             if (ParentDevice is null)
                 return null;
             object res;
-            if (ParentDevice.GetAllParameterValues().TryGetValue(ERDM_Parameter.DEVICE_INFO, out res))
+            if (ParentDevice.TryGetParameterValue(ERDM_Parameter.DEVICE_INFO, out res))
                 return (RDMDeviceInfo)res;
             return null;
         }
@@ -71,12 +71,13 @@ public sealed class DeviceInfoModule : AbstractParameterIDModule
                                        ParentGeneratedDevice.ProductCategoryCoarse,
                                        ParentGeneratedDevice.ProductCategoryFine,
                                        softwareVersionModule?.SoftwareVersionId ?? 0,
-                                       dmx512Footprint: dmxPersonalityModule?.CurrentPersonality.SlotCount ?? 0,
+                                       dmx512Footprint: dmxPersonalityModule?.CurrentPersonality?.SlotCount ?? 0,
                                        // without personalities (e.g. a splitter): personality 1 of 1 with footprint 0, as such devices answer.
                                        // The define allows 1-255 only, 0 could not be sent at all.
-                                       dmx512CurrentPersonality: dmxPersonalityModule?.CurrentPersonality.ID ?? 1,
+                                       dmx512CurrentPersonality: dmxPersonalityModule?.CurrentPersonality?.ID ?? 1,
                                        dmx512NumberOfPersonalities: dmxPersonalityModule?.PersonalitiesCount ?? 1,
-                                       dmx512StartAddress: (dmxStartAddressModule?.DMXAddress ?? ushort.MaxValue),
+                                       // E1.20 10.5.1: 0xFFFF without a footprint
+                                       dmx512StartAddress: (dmxStartAddressModule?.AnsweredAddress ?? ushort.MaxValue),
                                        subDeviceCount: (ushort)(ParentGeneratedDevice.SubDevices?.Where(sd => !sd.Subdevice.IsRoot).Count() ?? 0),
                                        sensorCount: (byte)(sensorsModule?.Sensors?.Count ?? 0));
 

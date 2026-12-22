@@ -965,6 +965,9 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
         var parameters = this.DeviceModel?.GetSupportedNonBlueprintParameters().Select(spm => spm.Parameter);
         if (parameters == null)
             return;
+        // a parameter read per index (e.g. INTERFACE_LABEL) learns its indices from a list read without one (LIST_INTERFACES):
+        // the ones without a request payload first, whatever order the device lists them in
+        parameters = parameters.OrderBy(p => hasGetRequestPayload(p) ? 1 : 0).ToArray();
 
         foreach (ERDM_Parameter parameter in parameters)
         {
@@ -984,6 +987,27 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
             tryAddParameterMetadata(parameter);
             await requestParameter(parameter);
             await Task.Delay(GlobalTimers.Instance.UpdateDelayBetweenRequests);
+        }
+    }
+    /// <summary>A list read once per device model (e.g. LIST_INTERFACES) names the indices of the parameters read per device.</summary>
+    protected override KeyValuePair<DataTreeObjectDependeciePropertyBag, object> findDependency(ERDM_Parameter parameter, string name)
+    {
+        var own = base.findDependency(parameter, name);
+        if (own.Value is not null || deviceModel is null)
+            return own;
+        return deviceModel.FindOwnDependency(parameter, name);
+    }
+
+    private bool hasGetRequestPayload(ERDM_Parameter parameter)
+    {
+        try
+        {
+            var define = MetadataFactory.GetDefine(new ParameterBag(parameter, this.DeviceModel.ManufacturerID, DeviceInfo.DeviceModelId, DeviceInfo.SoftwareVersionId));
+            return define?.GetRequest.HasValue == true && !define.GetRequest.Value.GetIsEmpty();
+        }
+        catch (DefineNotFoundException)
+        {
+            return false;
         }
     }
     private async Task requestParameter(ERDM_Parameter parameter, object payload = null)

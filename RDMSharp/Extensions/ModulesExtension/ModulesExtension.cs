@@ -39,9 +39,11 @@ public sealed class ModulesExtension : AbstractModulesExtension
         if (parameters.Contains(ERDM_Parameter.COMMS_STATUS_NSC))
             _modules.Add(typeof(CommsStatusNscModule));
 
-        // 0x0030 STATUS_MESSAGES (E1.20-2010)
-        // status messages of the device and its sub-devices
-        if (parameters.Contains(ERDM_Parameter.STATUS_MESSAGES))
+        // 0x0030 STATUS_MESSAGES, 0x0031 STATUS_ID_DESCRIPTION, 0x0032 CLEAR_STATUS_ID (E1.20-2010)
+        // status messages of the device and its sub-devices, their texts and clearing them
+        if (parameters.Contains(ERDM_Parameter.STATUS_MESSAGES) ||
+            parameters.Contains(ERDM_Parameter.STATUS_ID_DESCRIPTION) ||
+            parameters.Contains(ERDM_Parameter.CLEAR_STATUS_ID))
             _modules.Add(typeof(StatusMessagesModule));
 
         // 0x0033 SUB_DEVICE_STATUS_REPORT_THRESHOLD (E1.20-2010)
@@ -182,9 +184,11 @@ public sealed class ModulesExtension : AbstractModulesExtension
         if (parameters.Contains(ERDM_Parameter.DMX_START_ADDRESS))
             _modules.Add(typeof(DMX_StartAddressModule));
 
-        // 0x0121 SLOT_DESCRIPTION (E1.20-2010)
-        // what each DMX slot does
-        if (parameters.Contains(ERDM_Parameter.SLOT_DESCRIPTION))
+        // 0x0120 SLOT_INFO, 0x0121 SLOT_DESCRIPTION, 0x0122 DEFAULT_SLOT_VALUE (E1.20-2010)
+        // what each DMX slot does and its default value
+        if (parameters.Contains(ERDM_Parameter.SLOT_INFO) ||
+            parameters.Contains(ERDM_Parameter.SLOT_DESCRIPTION) ||
+            parameters.Contains(ERDM_Parameter.DEFAULT_SLOT_VALUE))
             _modules.Add(typeof(SlotsModule));
 
         // 0x0140 DMX_BLOCK_ADDRESS (E1.37-1-2012)

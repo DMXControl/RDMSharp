@@ -73,8 +73,23 @@ public sealed class IdentifyTimeoutModule : AbstractSimpleNumericParameterIDModu
             identifyStarted();
     }
 
+    protected override void OnDispose()
+    {
+        base.OnDispose();
+        // the module does not end Identify of a device that is gone
+        if (identifyModule is not null)
+            identifyModule.PropertyChanged -= IdentifyModule_PropertyChanged;
+        lock (timerLock)
+        {
+            identifyRunning = null;
+            cancelTimeout();
+        }
+    }
+
     private void IdentifyModule_PropertyChanged(object sender, PropertyChangedEventArgs e)
     {
+        if (IsDisposed)
+            return;
         if (e.PropertyName != nameof(IdentifyDeviceModule.Identify))
             return;
 

@@ -1,5 +1,6 @@
 ﻿using RDMSharp.PayloadObject;
 using System;
+using System.Collections.Concurrent;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -20,6 +21,23 @@ public sealed class TestDataModule : AbstractParameterIDModule
     public const int MAX_LOOPBACK_LENGTH = 231;
 
     public override string DisplayName => _moduleDisplayName;
+
+    /// <summary>The pages of a long pattern a controller has not read yet (it repeats the same GET for each of them).</summary>
+    private sealed class Transaction
+    {
+        public readonly ushort Length;
+        public readonly ConcurrentQueue<byte[]> Pages = new ConcurrentQueue<byte[]>();
+        public readonly DateTime Created = DateTime.UtcNow;
+        public Transaction(ushort length)
+        {
+            Length = length;
+            foreach (var page in Pattern(length).Chunk(MAX_LOOPBACK_LENGTH))
+                Pages.Enqueue(page);
+        }
+        public bool IsStale => (DateTime.UtcNow - Created) > TimeSpan.FromSeconds(5);
+    }
+    // per controller and length: another request of the same controller meanwhile (e.g. a short pattern) does not disturb the pages
+    private readonly ConcurrentDictionary<(UID, ushort), Transaction> transactions = new ConcurrentDictionary<(UID, ushort), Transaction>();
 
     public TestDataModule() : base(
         _moduleName,
@@ -69,11 +87,25 @@ public sealed class TestDataModule : AbstractParameterIDModule
         {
             if (message.PDL != 2 || message.Value is not ushort length)
                 return response(message, ERDM_NackReason.FORMAT_ERROR);
-            // the answer of a GET is one message: a longer pattern than fits is not answered here
-            if (length > MAX_LOOPBACK_LENGTH)
+            // E1.37-5 4.8: up to 4096 bytes, a pattern longer than one message is sent with ACK_OVERFLOW
+            if (length > MAX_PATTERN_LENGTH)
                 return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
             var answer = response(message);
-            answer.ParameterData = Pattern(length);
+            if (length <= MAX_LOOPBACK_LENGTH)
+            {
+                answer.ParameterData = Pattern(length);
+                return answer;
+            }
+            var key = (message.SourceUID, length);
+            foreach (var stale in transactions.Where(t => t.Value.IsStale).ToArray())
+                transactions.TryRemove(stale.Key, out _);
+            var transaction = transactions.GetOrAdd(key, _ => new Transaction(length));
+            transaction.Pages.TryDequeue(out byte[] page);
+            answer.ParameterData = page ?? Array.Empty<byte>();
+            if (!transaction.Pages.IsEmpty)
+                answer.PortID_or_Responsetype = (byte)ERDM_ResponseType.ACK_OVERFLOW;
+            else
+                transactions.TryRemove(key, out _);
             return answer;
         }
         if (message.Parameter == ERDM_Parameter.TEST_DATA && message.Command == ERDM_Command.SET_COMMAND)

@@ -42,7 +42,7 @@ public sealed class ComponentScopeModule : AbstractParameterIDModule
         get
         {
             var result = new SortedDictionary<ushort, GetSetComponentScope>();
-            if (ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.COMPONENT_SCOPE, out object value) == true)
+            if (ParentDevice?.TryGetParameterValue(ERDM_Parameter.COMPONENT_SCOPE, out object value) == true)
             {
                 if (value is ConcurrentDictionary<object, object> dict)
                 {
@@ -105,7 +105,7 @@ public sealed class ComponentScopeModule : AbstractParameterIDModule
 
     public override bool IsHandlingParameter(ERDM_Parameter parameter, ERDM_Command command)
     {
-        if (parameter == ERDM_Parameter.COMPONENT_SCOPE && command == ERDM_Command.SET_COMMAND)
+        if (ParentGeneratedDevice is not null && parameter == ERDM_Parameter.COMPONENT_SCOPE && command == ERDM_Command.SET_COMMAND)
             return true;
         return base.IsHandlingParameter(parameter, command);
     }
@@ -118,8 +118,11 @@ public sealed class ComponentScopeModule : AbstractParameterIDModule
                 return response(message, ERDM_NackReason.FORMAT_ERROR);
             if (!scopeDict.ContainsKey(scope.ScopeSlot))
                 return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
-            if (Encoding.UTF8.GetByteCount(scope.ScopeString ?? string.Empty) > MaxScopeBytes || !Enum.IsDefined(typeof(ERDM_StaticConfig), scope.StaticConfigType))
+            if (Encoding.UTF8.GetByteCount(scope.ScopeString ?? string.Empty) > MaxScopeBytes)
                 return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
+            // E1.33 7.6.2: a Static Config Type other than NO_STATIC_CONFIG, STATIC_CONFIG_IPV4 or STATIC_CONFIG_IPV6
+            if (!Enum.IsDefined(typeof(ERDM_StaticConfig), scope.StaticConfigType))
+                return response(message, ERDM_NackReason.INVALID_STATIC_CONFIG_TYPE);
             setScope(scope);
             return response(message);
         }

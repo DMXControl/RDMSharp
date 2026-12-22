@@ -25,7 +25,7 @@ public sealed class SupportedParametersEnhancedModule : AbstractParameterIDModul
     {
         get
         {
-            if (ParentDevice?.GetAllParameterValues().TryGetValue(ERDM_Parameter.SUPPORTED_PARAMETERS_ENHANCED, out object value) == true && value is RDMSupportedParameterEnhanced[] entries)
+            if (ParentDevice?.TryGetParameterValue(ERDM_Parameter.SUPPORTED_PARAMETERS_ENHANCED, out object value) == true && value is RDMSupportedParameterEnhanced[] entries)
                 return entries;
             return Array.Empty<RDMSupportedParameterEnhanced>();
         }

@@ -1,7 +1,9 @@
 ﻿using RDMSharp.PayloadObject;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 namespace RDMSharp.RDM.Device.Module;
 
@@ -23,9 +25,9 @@ public sealed class SlotsModule : AbstractParameterIDModule
         get
         {
             if (ParentGeneratedDevice is not null)
-                return dmxPersonalityModule.CurrentPersonality;
+                return dmxPersonalityModule?.CurrentPersonality;
             else if (ParentRemoteDevice is not null)
-                return ParentRemoteDevice.PersonalityModel.Personality;
+                return ParentRemoteDevice.PersonalityModel?.Personality;
             return null;
         }
     }
@@ -39,6 +41,7 @@ public sealed class SlotsModule : AbstractParameterIDModule
     }
 
     private DMX_PersonalityModule dmxPersonalityModule;
+    private RemotePersonality waitingFor;
 
     public SlotsModule() : base(
         _moduleName,
@@ -54,8 +57,10 @@ public sealed class SlotsModule : AbstractParameterIDModule
 
     protected override void OnParentGeneratedDeviceChanged(AbstractGeneratedRDMDevice device)
     {
+        // a device without personalities has no slots to describe
         dmxPersonalityModule = device.Modules.OfType<DMX_PersonalityModule>().FirstOrDefault();
-        dmxPersonalityModule.PropertyChanged += DmxPersonalityModule_PropertyChanged;
+        if (dmxPersonalityModule is not null)
+            dmxPersonalityModule.PropertyChanged += DmxPersonalityModule_PropertyChanged;
         updateParameterValues();
     }
     protected override void OnRemoteParentDeviceChanged(AbstractRemoteRDMDevice device)
@@ -63,9 +68,24 @@ public sealed class SlotsModule : AbstractParameterIDModule
         device.PropertyChanged += DmxPersonalityModule_PropertyChanged;
     }
 
+    protected override void OnDispose()
+    {
+        if (dmxPersonalityModule is not null)
+            dmxPersonalityModule.PropertyChanged -= DmxPersonalityModule_PropertyChanged;
+        if (ParentRemoteDevice is not null)
+            ParentRemoteDevice.PropertyChanged -= DmxPersonalityModule_PropertyChanged;
+        var personality = waitingFor;
+        if (personality is not null)
+            personality.PropertyChanged -= Pers_PropertyChanged;
+        waitingFor = null;
+    }
+
     private void DmxPersonalityModule_PropertyChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName != nameof(DMX_PersonalityModule.CurrentPersonality))
+        // the personality module tells its CurrentPersonality, a remote device its PersonalityModel
+        if (e.PropertyName != nameof(DMX_PersonalityModule.CurrentPersonality) && e.PropertyName != nameof(AbstractRemoteRDMDevice.PersonalityModel))
+            return;
+        if (IsDisposed)
             return;
 
         updateParameterValues();
@@ -82,49 +102,55 @@ public sealed class SlotsModule : AbstractParameterIDModule
     }
     private void updateParameterValues()
     {
-        if (dmxPersonalityModule is null)
+        if (dmxPersonalityModule is null && ParentRemoteDevice is not null)
         {
-            if (ParentRemoteDevice is not null)
-            {
-                dmxPersonalityModule = ParentRemoteDevice.Modules.OfType<DMX_PersonalityModule>().FirstOrDefault();
+            dmxPersonalityModule = ParentRemoteDevice.Modules?.OfType<DMX_PersonalityModule>().FirstOrDefault();
+            if (dmxPersonalityModule is not null)
                 dmxPersonalityModule.PropertyChanged += DmxPersonalityModule_PropertyChanged;
-            }
         }
         if (ParentRemoteDevice is not null)
         {
-            var pers = (RemotePersonality)CurrentPersonality;
+            // the personality model may not be read yet: the slots come with it
+            if (CurrentPersonality is not RemotePersonality pers)
+                return;
             if (!pers.AllDataPulled)
+            {
+                var previous = Interlocked.Exchange(ref waitingFor, pers);
+                if (previous is not null)
+                    previous.PropertyChanged -= Pers_PropertyChanged;
+                pers.PropertyChanged -= Pers_PropertyChanged;
                 pers.PropertyChanged += Pers_PropertyChanged;
+            }
             else
                 OnPropertyChanged(nameof(Slots));
             return;
         }
+        if (ParentGeneratedDevice is null)
+            return;
 
-        var slots = this.Slots;
-        var slotsCount = slots.Count;
-        var slotInfos = new RDMSlotInfo[slotsCount];
+        // the slots in the order of their IDs, which do not have to be 0 to n-1
+        var slots = (IEnumerable<Slot>)this.Slots?.Values.OrderBy(s => s.SlotId) ?? Array.Empty<Slot>();
+        var slotInfos = new List<RDMSlotInfo>();
         var slotDesc = new ConcurrentDictionary<object, object>();
-        var slotDefault = new RDMDefaultSlotValue[slotsCount];
-        foreach (var s in slots)
+        var slotDefault = new List<RDMDefaultSlotValue>();
+        foreach (Slot slot in slots)
         {
-            Slot slot = s.Value;
-            slotInfos[slot.SlotId] = new RDMSlotInfo(slot.SlotId, slot.Type, slot.Category);
+            slotInfos.Add(new RDMSlotInfo(slot.SlotId, slot.Type, slot.Category));
             slotDesc.TryAdd(slot.SlotId, new RDMSlotDescription(slot.SlotId, slot.Description));
-            slotDefault[slot.SlotId] = new RDMDefaultSlotValue(slot.SlotId, slot.DefaultValue);
+            slotDefault.Add(new RDMDefaultSlotValue(slot.SlotId, slot.DefaultValue));
         }
-        ParentGeneratedDevice.setParameterValue(ERDM_Parameter.SLOT_INFO, slotInfos);
+        ParentGeneratedDevice.setParameterValue(ERDM_Parameter.SLOT_INFO, slotInfos.ToArray());
         ParentGeneratedDevice.setParameterValue(ERDM_Parameter.SLOT_DESCRIPTION, slotDesc);
-        ParentGeneratedDevice.setParameterValue(ERDM_Parameter.DEFAULT_SLOT_VALUE, slotDefault);
+        ParentGeneratedDevice.setParameterValue(ERDM_Parameter.DEFAULT_SLOT_VALUE, slotDefault.ToArray());
         OnPropertyChanged(nameof(Slots));
     }
 
     private void Pers_PropertyChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        var pers = (RemotePersonality)sender;
+        if (sender is not RemotePersonality pers || e.PropertyName != nameof(pers.AllDataPulled) || !pers.AllDataPulled)
+            return;
         pers.PropertyChanged -= Pers_PropertyChanged;
-
-        if (e.PropertyName == nameof(pers.AllDataPulled))
-            OnPropertyChanged(nameof(Slots));
-
+        Interlocked.CompareExchange(ref waitingFor, null, pers);
+        OnPropertyChanged(nameof(Slots));
     }
 }

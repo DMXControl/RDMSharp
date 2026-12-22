@@ -135,20 +135,19 @@ public sealed class PackedPidModule : AbstractParameterIDModule
         if (message.Value is not GetPackedPidSubRequest request)
             return response(message, ERDM_NackReason.FORMAT_ERROR);
         var parameter = (ERDM_Parameter)request.Pid;
-        if (!IsPackable(parameter) || request.SubDeviceCount == 0)
+        if (!isPackableHere(parameter))
+            return response(message, ERDM_NackReason.NR_PACKING_NOT_SUPPORTED);
+        if (request.SubDeviceCount == 0)
             return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
         byte[] indexData = this.indexData(parameter, request.Index);
         var entries = new List<RDMPackedPidSubEntry>();
         int size = 4;
-        RDMMessage firstNack = null;
         foreach (var device in devicesFrom(request.FirstSubDevice, request.SubDeviceCount))
         {
             var answer = device.ProcessPackedRequest(inner(message, device.Subdevice, parameter, ERDM_Command.GET_COMMAND, indexData));
+            // E1.20-2025 10.4.7: one reply that would be a NACK makes the whole list a NACK
             if (answer is null || answer.ResponseType != ERDM_ResponseType.ACK)
-            {
-                firstNack ??= answer;
-                continue;
-            }
+                return response(message, ERDM_NackReason.NR_ERROR_IN_PACKED_LIST_TRANSACTION);
             byte[] pd = answer.ParameterData ?? Array.Empty<byte>();
             if (size + 3 + pd.Length > MAX_PDL)
                 break; // the controller asks again from the next sub-device on
@@ -156,7 +155,7 @@ public sealed class PackedPidModule : AbstractParameterIDModule
             entries.Add(new RDMPackedPidSubEntry(device.Subdevice.ID, pd));
         }
         if (entries.Count == 0)
-            return response(message, firstNack?.NackReason ?? ERDM_NackReason.DATA_OUT_OF_RANGE);
+            return response(message, ERDM_NackReason.SUB_DEVICE_OUT_OF_RANGE);
         var result = response(message);
         result.ParameterData = new RDMPackedPidSub(request.Pid, request.Index, entries.ToArray()).ToPayloadData();
         return result;
@@ -167,18 +166,18 @@ public sealed class PackedPidModule : AbstractParameterIDModule
         if (message.Value is not RDMPackedPidSub request)
             return response(message, ERDM_NackReason.FORMAT_ERROR);
         var parameter = (ERDM_Parameter)request.Pid;
-        if (!IsPackable(parameter))
-            return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
+        if (!isPackableHere(parameter))
+            return response(message, ERDM_NackReason.NR_PACKING_NOT_SUPPORTED);
         var devices = devicesFrom(0, GetPackedPidSubRequest.ALL_SUBDEVICES).ToDictionary(d => d.Subdevice.ID);
+        // E1.20-2025 10.4.7: if one entry would be a NACK, none is acted on: every entry is checked first
+        var targets = new List<(AbstractGeneratedRDMDevice Device, byte[] Data)>();
         foreach (var entry in request.Entries)
         {
-            if (!devices.TryGetValue(entry.SubDevice, out var device))
-                return response(message, ERDM_NackReason.SUB_DEVICE_OUT_OF_RANGE);
-            var answer = device.ProcessPackedRequest(inner(message, device.Subdevice, parameter, ERDM_Command.SET_COMMAND, entry.ParameterData));
-            if (answer?.ResponseType != ERDM_ResponseType.ACK)
-                return response(message, answer?.NackReason ?? ERDM_NackReason.HARDWARE_FAULT);
+            if (!devices.TryGetValue(entry.SubDevice, out var device) || !canSet(device, parameter, entry.ParameterData))
+                return response(message, ERDM_NackReason.NR_ERROR_IN_PACKED_LIST_TRANSACTION);
+            targets.Add((device, entry.ParameterData));
         }
-        return response(message);
+        return applySets(message, parameter, targets);
     }
 
     private RDMMessage getIndex(RDMMessage message)
@@ -186,19 +185,24 @@ public sealed class PackedPidModule : AbstractParameterIDModule
         if (message.Value is not GetPackedPidIndexRequest request)
             return response(message, ERDM_NackReason.FORMAT_ERROR);
         var parameter = (ERDM_Parameter)request.Pid;
-        if (!IsPackable(parameter) || request.ItemCount == 0 || !hasIndex(parameter))
+        if (!isPackableHere(parameter) || !hasIndex(parameter))
+            return response(message, ERDM_NackReason.NR_PACKING_NOT_SUPPORTED);
+        if (request.ItemCount == 0)
             return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
         var entries = new List<byte[]>();
         int size = 5;
-        RDMMessage firstNack = null;
-        int last = request.ItemCount == GetPackedPidIndexRequest.ALL_DATA ? ushort.MaxValue : Math.Min(ushort.MaxValue, request.FirstItem + request.ItemCount - 1);
+        bool all = request.ItemCount == GetPackedPidIndexRequest.ALL_DATA;
+        int last = all ? ushort.MaxValue : Math.Min(ushort.MaxValue, request.FirstItem + request.ItemCount - 1);
         for (int item = request.FirstItem; item <= last && entries.Count < byte.MaxValue; item++)
         {
             var answer = ParentGeneratedDevice.ProcessPackedRequest(inner(message, ParentGeneratedDevice.Subdevice, parameter, ERDM_Command.GET_COMMAND, indexData(parameter, (ushort)item)));
             if (answer is null || answer.ResponseType != ERDM_ResponseType.ACK)
             {
-                firstNack ??= answer;
-                break; // the entries follow each other: the first index without a value ends them
+                // E1.20-2025 10.4.8: a requested index that would be a NACK makes the whole list a NACK; asked for all, the first
+                // index without a value is the end of the data
+                if (!all || entries.Count == 0)
+                    return response(message, ERDM_NackReason.NR_ERROR_IN_PACKED_LIST_TRANSACTION);
+                break;
             }
             byte[] pd = answer.ParameterData ?? Array.Empty<byte>();
             if (size + 1 + pd.Length > MAX_PDL)
@@ -207,7 +211,7 @@ public sealed class PackedPidModule : AbstractParameterIDModule
             entries.Add(pd);
         }
         if (entries.Count == 0)
-            return response(message, firstNack?.NackReason ?? ERDM_NackReason.DATA_OUT_OF_RANGE);
+            return response(message, ERDM_NackReason.NR_ERROR_IN_PACKED_LIST_TRANSACTION);
         var result = response(message);
         result.ParameterData = new RDMPackedPidIndex(request.Pid, request.FirstItem, entries).ToPayloadData();
         return result;
@@ -218,13 +222,49 @@ public sealed class PackedPidModule : AbstractParameterIDModule
         if (message.Value is not RDMPackedPidIndex request)
             return response(message, ERDM_NackReason.FORMAT_ERROR);
         var parameter = (ERDM_Parameter)request.Pid;
-        if (!IsPackable(parameter) || request.EntryCount != request.Entries.Length)
-            return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
-        foreach (var entry in request.Entries)
+        if (!isPackableHere(parameter))
+            return response(message, ERDM_NackReason.NR_PACKING_NOT_SUPPORTED);
+        if (request.EntryCount != request.Entries.Length)
+            return response(message, ERDM_NackReason.FORMAT_ERROR);
+        // E1.20-2025 10.4.8: if one entry would be a NACK, none is acted on: every entry is checked first
+        if (request.Entries.Any(entry => !canSet(ParentGeneratedDevice, parameter, entry)))
+            return response(message, ERDM_NackReason.NR_ERROR_IN_PACKED_LIST_TRANSACTION);
+        return applySets(message, parameter, request.Entries.Select(entry => (ParentGeneratedDevice, entry)).ToList());
+    }
+
+    /// <summary>The parameter may be packed (Table A-3) and the device supports it.</summary>
+    private bool isPackableHere(ERDM_Parameter parameter)
+        => IsPackable(parameter) && ParentGeneratedDevice.Parameters.Contains(parameter);
+
+    /// <summary>
+    /// What can be checked of a SET before it is done: the device supports the parameter, the parameter has a SET and the data fits its
+    /// define. A device that refuses the value itself (its own range) is only seen when the SET is done.
+    /// </summary>
+    private static bool canSet(AbstractGeneratedRDMDevice device, ERDM_Parameter parameter, byte[] data)
+    {
+        if (!device.Parameters.Contains(parameter))
+            return false;
+        try
         {
-            var answer = ParentGeneratedDevice.ProcessPackedRequest(inner(message, ParentGeneratedDevice.Subdevice, parameter, ERDM_Command.SET_COMMAND, entry));
+            var define = MetadataFactory.GetDefine(new ParameterBag(parameter, device.UID.ManufacturerID, device.DeviceModelID, device.SoftwareVersionID));
+            if (define is null || !define.SetRequest.HasValue)
+                return false;
+            return MetadataFactory.ValidatePayload(define, Metadata.JSON.Command.ECommandDublicate.SetRequest, data, out _) == EPayloadValidation.Valid;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Does the checked SETs one after the other; a device that still refuses one ends the list with the transaction NACK.</summary>
+    private static RDMMessage applySets(RDMMessage message, ERDM_Parameter parameter, IReadOnlyList<(AbstractGeneratedRDMDevice Device, byte[] Data)> targets)
+    {
+        foreach (var (device, data) in targets)
+        {
+            var answer = device.ProcessPackedRequest(inner(message, device.Subdevice, parameter, ERDM_Command.SET_COMMAND, data));
             if (answer?.ResponseType != ERDM_ResponseType.ACK)
-                return response(message, answer?.NackReason ?? ERDM_NackReason.HARDWARE_FAULT);
+                return response(message, ERDM_NackReason.NR_ERROR_IN_PACKED_LIST_TRANSACTION);
         }
         return response(message);
     }

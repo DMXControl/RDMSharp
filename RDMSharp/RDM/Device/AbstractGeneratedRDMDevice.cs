@@ -156,7 +156,10 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
             throw new Exception($"{uid.ManufacturerID} not match the {ManufacturerID}");
 
         List<IModule> moduleList = new List<IModule>();
-        RDMSharp.Instance.RequestReceivedEvent += Instance_RequestReceivedEvent;
+        // only the root receives the requests: it answers for its sub-devices (they share its UID) and passes them the requests
+        // addressed to them, so no request is answered twice
+        if (subDevice.IsRoot)
+            RDMSharp.Instance.RequestReceivedEvent += Instance_RequestReceivedEvent;
         try
         {
             identifyDeviceModule = new IdentifyDeviceModule();
@@ -391,28 +394,19 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
 
     private void Instance_RequestReceivedEvent(object sender, RequestReceivedEventArgs e)
     {
-        RDMMessage response = null;
-        if ((e.Request.DestUID.IsBroadcast || e.Request.DestUID == UID) && !e.Request.Command.HasFlag(ERDM_Command.RESPONSE))
-        {
-            if (e.Request.SubDevice.IsBroadcast)
-            {
-                foreach (var sd in this.SubDevices)
-                    _ = processRequestMessage(e.Request); //Drop response on Broadcast
-                return;
-            }
+        if (!this.Subdevice.IsRoot || IsDisposing || IsDisposed)
+            return;
+        if (!(e.Request.DestUID.IsBroadcast || e.Request.DestUID == UID) || e.Request.Command.HasFlag(ERDM_Command.RESPONSE))
+            return;
 
-            AbstractGeneratedRDMDevice sds = null;
-            if (e.Request.SubDevice == this.Subdevice)
-                sds = this;
-            else
-                sds = this.SubDevices?.OfType<AbstractGeneratedRDMDevice>().FirstOrDefault(sd => sd.Subdevice == e.Request.SubDevice);
+        // the root passes a request for a sub-device (or all of them) on, see processRequestMessage
+        RDMMessage response = processRequestMessage(e.Request);
+        if (response is null)
+            return; // another device may answer: the answer of this device is only written when it has one
 
-            if (sds != null)
-                response = sds.processRequestMessage(e.Request);
-        }
         if (e.Request.Command != ERDM_Command.DISCOVERY_COMMAND)
             e.Response = response;
-        else if (response != null && response.Command == ERDM_Command.DISCOVERY_COMMAND_RESPONSE)
+        else if (response.Command == ERDM_Command.DISCOVERY_COMMAND_RESPONSE)
             RDMSharp.Instance.SendMessage(response);
     }
 
@@ -439,12 +433,94 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
     /// </summary>
     protected RDMMessage processRequestMessage(RDMMessage rdmMessage)
     {
+        // E1.20 9.2: the root answers for its sub-devices, the request goes to the addressed one
+        if (rdmMessage is not null && this.Subdevice.IsRoot && rdmMessage.Command != ERDM_Command.DISCOVERY_COMMAND && rdmMessage.SubDevice != this.Subdevice)
+            return routeToSubDevices(rdmMessage);
+        return processOwnRequestMessage(rdmMessage, false);
+    }
+
+    /// <summary>
+    /// A request to a sub-device of this root (E1.20 9.2.2):
+    /// <list type="bullet">
+    /// <item>a sub-device the root has answers it,</item>
+    /// <item>an unknown sub-device is NACKed with SUB_DEVICE_OUT_OF_RANGE,</item>
+    /// <item>SUB_DEVICE_ALL_CALL: a SET goes to every sub-device (not to the root), a GET is NACKed with SUB_DEVICE_OUT_OF_RANGE,
+    /// as is any command if the device has no sub-devices; a SET that fails in some sub-devices is NR_ALL_CALL_SET_FAIL.</item>
+    /// </list>
+    /// A request to the broadcast UID is not answered.
+    /// </summary>
+    private RDMMessage routeToSubDevices(RDMMessage rdmMessage)
+    {
+        var subDevices = this.SubDevices?.OfType<AbstractGeneratedRDMDevice>().Where(sd => !ReferenceEquals(sd, this) && !sd.Subdevice.IsRoot).OrderBy(sd => sd.Subdevice.ID).ToList()
+            ?? new List<AbstractGeneratedRDMDevice>();
+
+        if (!rdmMessage.SubDevice.IsBroadcast)
+        {
+            var subDevice = subDevices.FirstOrDefault(sd => sd.Subdevice == rdmMessage.SubDevice);
+            if (subDevice is not null)
+                return subDevice.processOwnRequestMessage(rdmMessage, false);
+            return finalizeResponse(rdmMessage, nack(rdmMessage, ERDM_NackReason.SUB_DEVICE_OUT_OF_RANGE), true);
+        }
+
+        if (rdmMessage.Command != ERDM_Command.SET_COMMAND || subDevices.Count == 0)
+            return finalizeResponse(rdmMessage, nack(rdmMessage, ERDM_NackReason.SUB_DEVICE_OUT_OF_RANGE), true);
+
+        var answers = new List<RDMMessage>();
+        foreach (var subDevice in subDevices)
+        {
+            try
+            {
+                answers.Add(subDevice.processOwnRequestMessage(rdmMessage, true));
+            }
+            catch (Exception ex)
+            {
+                Logger?.LogError(ex, $"SET {rdmMessage.Parameter} to all sub-devices of {UID} failed in {subDevice.Subdevice}");
+                answers.Add(null);
+            }
+        }
+
+        RDMMessage response;
+        var nacks = answers.Where(a => a is null || a.ResponseType == ERDM_ResponseType.NACK_REASON).ToList();
+        if (nacks.Count == 0)
+            response = answers.First();
+        else if (nacks.Count == answers.Count && nacks.All(n => n is not null) && nacks.Select(n => n.NackReason).Distinct().Count() == 1)
+            response = nack(rdmMessage, nacks[0].NackReason.Value); // all refused it for the same reason, e.g. none supports the PID
+        else
+            response = nack(rdmMessage, ERDM_NackReason.NR_ALL_CALL_SET_FAIL);
+        return finalizeResponse(rdmMessage, response, true);
+    }
+
+    private static RDMMessage nack(RDMMessage request, ERDM_NackReason reason)
+        => new RDMMessage(reason) { Parameter = request.Parameter, Command = request.Command | ERDM_Command.RESPONSE };
+
+    /// <summary>The response addressed back to the controller, with the sub-device of the request; <c>null</c> for a broadcast request.</summary>
+    private RDMMessage finalizeResponse(RDMMessage request, RDMMessage response, bool answerAllCall)
+    {
+        if (request.SubDevice == SubDevice.Broadcast && !answerAllCall)
+            return null;
+        if (request.DestUID.IsBroadcast) // no Response on Broadcast
+            return null;
+
+        response ??= new RDMMessage(ERDM_NackReason.UNKNOWN_PID) { Parameter = request.Parameter, Command = request.Command | ERDM_Command.RESPONSE };
+
+        response.TransactionCounter = request.TransactionCounter;
+        response.SourceUID = request.DestUID;
+        response.DestUID = request.SourceUID;
+        response.SubDevice = request.SubDevice;
+        if (response.ResponseType == ERDM_ResponseType.NACK_REASON)
+            Logger?.LogTrace($"RDM NACK: {response.NackReason} for Parameter: {response.Parameter} on Device: {this.UID} with Subdevice: {response.SubDevice}");
+        return response;
+    }
+
+    /// <param name="allCall">The request is part of a SET to all sub-devices: the answer is returned to the root, which answers for all.</param>
+    private RDMMessage processOwnRequestMessage(RDMMessage rdmMessage, bool allCall)
+    {
         bool unicode = rdmMessage?.ControllerFlags?.HasFlag(ERDM_ControllerFlags.Unicode) == true
             && _modules?.OfType<ControllerFlagSupportModule>().FirstOrDefault()?.Flags?.Unicode == true;
         using var unicodeScope = Metadata.JSON.OneOfTypes.StringType.UnicodeScope(unicode);
-        return processRequestMessageInScope(rdmMessage);
+        return processRequestMessageInScope(rdmMessage, allCall);
     }
-    private RDMMessage processRequestMessageInScope(RDMMessage rdmMessage)
+    private RDMMessage processRequestMessageInScope(RDMMessage rdmMessage, bool allCall)
     {
         RDMMessage response = null;
         try
@@ -518,6 +594,47 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
                     };
                     goto FAIL;
                 }
+                if (define is not null)
+                {
+                    // E1.20 Table A-17: a GET of a SET only parameter (or the other way round) is NR_UNSUPPORTED_COMMAND_CLASS, nothing changes
+                    if ((rdmMessage.Command == ERDM_Command.GET_COMMAND && !define.GetRequest.HasValue)
+                        || (rdmMessage.Command == ERDM_Command.SET_COMMAND && !define.SetRequest.HasValue))
+                    {
+                        response = nack(rdmMessage, ERDM_NackReason.UNSUPPORTED_COMMAND_CLASS);
+                        goto FAIL;
+                    }
+                    // the define says for which devices the command is allowed (root, sub-devices, all sub-devices), e.g. STATUS_MESSAGES
+                    // only of the root, SUB_DEVICE_STATUS_REPORT_THRESHOLD only of sub-devices (E1.20 9.2.3, 10.3.5)
+                    if (!isAllowedFor(rdmMessage.Command == ERDM_Command.GET_COMMAND ? define.GetRequestSubdeviceRange : define.SetRequestsSubdeviceRange, rdmMessage.SubDevice))
+                    {
+                        response = nack(rdmMessage, ERDM_NackReason.SUB_DEVICE_OUT_OF_RANGE);
+                        goto FAIL;
+                    }
+                }
+                if (rdmMessage.Command == ERDM_Command.SET_COMMAND)
+                {
+                    // E1.37-1 3.7: a module (e.g. the lock state) can forbid the SET of other parameters; its own parameters it decides itself
+                    foreach (var protection in this.Modules.OfType<IWriteProtection>())
+                    {
+                        if (protection is IParameterIDModule own && own.SupportedParameters.Contains(rdmMessage.Parameter))
+                            continue;
+                        if (protection.IsWriteProtected(rdmMessage.Parameter))
+                        {
+                            response = nack(rdmMessage, ERDM_NackReason.WRITE_PROTECT);
+                            goto FAIL;
+                        }
+                    }
+                    // without a module the device itself stores the value: one outside the ranges of the define, or not one of its labels
+                    // where only those are allowed, is NACKed and changes nothing (a module checks its values itself, with the NACK reason
+                    // its standard asks for, e.g. NR_ENDPOINT_NUMBER_INVALID)
+                    if (!this.Modules.OfType<IParameterIDModule>().Any(m => m.IsHandlingParameter(rdmMessage.Parameter, rdmMessage.Command))
+                        && MetadataFactory.ValidatePayloadValues(define, Metadata.JSON.Command.ECommandDublicate.SetRequest, rdmMessage.ParameterData, out string valueReason) == EPayloadValidation.OutOfRange)
+                    {
+                        Logger?.LogWarning($"{rdmMessage.Parameter} ({rdmMessage.Command}) of {rdmMessage.SourceUID} is rejected: {valueReason}");
+                        response = nack(rdmMessage, ERDM_NackReason.DATA_OUT_OF_RANGE);
+                        goto FAIL;
+                    }
+                }
             }
 
             var module = this.Modules.OfType<IParameterIDModule>().FirstOrDefault(m => m.IsHandlingParameter(rdmMessage.Parameter, rdmMessage.Command));
@@ -542,6 +659,26 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
                 {
                     response = new RDMMessage(ERDM_NackReason.SUB_DEVICE_OUT_OF_RANGE) { Parameter = parameter, Command = rdmMessage.Command | ERDM_Command.RESPONSE };
                     goto FAIL;
+                }
+                // E1.20 6.3.2: the controller gets the rest of an ACK_OVERFLOW by repeating the same request; any other request ends it
+                if (overflowCacheBags.TryGetValue(rdmMessage.SourceUID, out OverflowCacheBag overflowCache))
+                {
+                    if (!overflowCache.Timeouted && overflowCache.IsContinuedBy(rdmMessage) && overflowCache.Cache.TryDequeue(out byte[] overflowData))
+                    {
+                        response = new RDMMessage
+                        {
+                            Parameter = overflowCache.ResponseParameter,
+                            Command = ERDM_Command.GET_COMMAND_RESPONSE,
+                            ControllerFlags_or_MessageCounter = messageCounter,
+                            ParameterData = overflowData,
+                        };
+                        if (!overflowCache.Cache.TryPeek(out _))
+                            overflowCacheBags.TryRemove(rdmMessage.SourceUID, out _);
+                        else
+                            response.PortID_or_Responsetype = (byte)ERDM_ResponseType.ACK_OVERFLOW;
+                        goto FAIL;
+                    }
+                    overflowCacheBags.TryRemove(rdmMessage.SourceUID, out _);
                 }
                 if (parameter == ERDM_Parameter.QUEUED_MESSAGE)
                 {
@@ -583,7 +720,8 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
                     else if (controllerCache.ParameterUpdatedBag.TryDequeue(out var item))
                     {
                         parameter = item.Parameter;
-                        requestValue = item.Index;
+                        // queued status messages are answered with the status type the controller asked for
+                        requestValue = item.Parameter == ERDM_Parameter.STATUS_MESSAGES ? statusCode : item.Index;
                         messageCounter = (byte)Math.Min(controllerCache.ParameterUpdatedBag.Count, byte.MaxValue);
                     }
                 }
@@ -647,25 +785,6 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
                     response = new RDMMessage(ERDM_NackReason.UNSUPPORTED_COMMAND_CLASS) { Parameter = rdmMessage.Parameter, Command = rdmMessage.Command | ERDM_Command.RESPONSE };
                     goto FAIL;
                 }
-                //response = this.Modules.FirstOrDefault(m=>m.IsHandlingParameter(parameter))?.HandleRequest(rdmMessage);
-                if (overflowCacheBags.TryGetValue(rdmMessage.SourceUID, out OverflowCacheBag overflowCache))
-                {
-                    if (!overflowCache.Timeouted && overflowCache.Cache.TryDequeue(out byte[] data))
-                    {
-                        response = new RDMMessage
-                        {
-                            Parameter = parameter,
-                            Command = ERDM_Command.GET_COMMAND_RESPONSE,
-                            ControllerFlags_or_MessageCounter = messageCounter,
-                            ParameterData = data,
-                        };
-                        if (!overflowCache.Cache.TryPeek(out _))
-                            overflowCacheBags.Remove(rdmMessage.SourceUID, out _);
-                        else
-                            response.PortID_or_Responsetype = (byte)ERDM_ResponseType.ACK_OVERFLOW;
-                        goto FAIL;
-                    }
-                }
                 var dataTreeBranch = DataTreeBranch.FromObject(responseValue, requestValue, parameterBag, ERDM_Command.GET_COMMAND_RESPONSE);
                 try
                 {
@@ -677,8 +796,9 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
                             byte[] pData = null;
                             if (data.Count() != 1)
                             {
-                                overflowCacheBags.AddOrUpdate(rdmMessage.SourceUID, (uid) => new OverflowCacheBag(rdmMessage.Parameter, data.ToList()), (uid, o) => new OverflowCacheBag(rdmMessage.Parameter, data.ToList()));
-                                overflowCacheBags[rdmMessage.SourceUID].Cache.TryDequeue(out pData);
+                                var bag = new OverflowCacheBag(rdmMessage, parameter, data.ToList());
+                                bag.Cache.TryDequeue(out pData);
+                                overflowCacheBags[rdmMessage.SourceUID] = bag;
                             }
                             response = new RDMMessage
                             {
@@ -713,44 +833,46 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
                 //Handle set Request
                 if (parameterValues.TryGetValue(rdmMessage.Parameter, out object comparisonValue))
                 {
-                    bool valueAdded = false;
-                    object oldValue = null;
-                    parameterValues.AddOrUpdate(rdmMessage.Parameter, (_) =>
-                    {
-                        valueAdded = true;
-                        return rdmMessage.Value;
-                    }, (_, old) =>
-                    {
-                        valueAdded = false;
-                        oldValue = old;
-                        return rdmMessage.Value;
-                    });
-                    // raise the events after the value is stored, so handlers already read the new value
-                    if (valueAdded)
-                        InvokeParameterValueAdded(new ParameterValueAddedEventArgs(rdmMessage.Parameter, rdmMessage.Value));
-                    else
-                        InvokeParameterValueChanged(new ParameterValueChangedEventArgs(rdmMessage.Parameter, rdmMessage.Value, oldValue));
                     success = true;
                     object responseValue = rdmMessage.Value;
+                    // an indexed parameter keeps its entries: the SET addresses one of them, it does not replace the whole parameter
+                    bool store = comparisonValue is not ConcurrentDictionary<object, object>;
                     if (comparisonValue is ConcurrentDictionary<object, object> dict)
                     {
                         switch (rdmMessage.Parameter)
                         {
                             case ERDM_Parameter.SENSOR_VALUE:
-                                if (!object.Equals(rdmMessage.Value, byte.MaxValue))
+                                // E1.20 10.7.2: reset the sensor (0xFF: all); an unknown sensor is a NACK and nothing is reset
+                                if (rdmMessage.Value is not byte sensorId)
                                 {
-                                    this.Sensors[(byte)rdmMessage.Value].ResetValues();
-                                    responseValue = dict[rdmMessage.Value];
+                                    response = nack(rdmMessage, ERDM_NackReason.FORMAT_ERROR);
+                                    goto FAIL;
                                 }
-                                else //Broadcast
+                                var sensors = this.Sensors;
+                                if (sensorId == byte.MaxValue)
                                 {
-                                    foreach (var sensor in this.Sensors.Values)
+                                    foreach (var sensor in sensors?.Values ?? Enumerable.Empty<Sensor>())
                                         sensor.ResetValues();
+                                    // the answer to SENSOR_ALL_CALL is the sensor number and 0 for all values
                                     responseValue = new RDMSensorValue(0xff);
+                                }
+                                else if (sensors is not null && sensors.TryGetValue(sensorId, out Sensor resetSensor))
+                                {
+                                    resetSensor.ResetValues();
+                                    responseValue = (RDMSensorValue)resetSensor;
+                                }
+                                else
+                                {
+                                    response = nack(rdmMessage, ERDM_NackReason.DATA_OUT_OF_RANGE);
+                                    goto FAIL;
                                 }
                                 break;
                             default:
-                                responseValue = dict[rdmMessage.Value];
+                                if (rdmMessage.Value is null || !dict.TryGetValue(rdmMessage.Value, out responseValue))
+                                {
+                                    response = nack(rdmMessage, ERDM_NackReason.DATA_OUT_OF_RANGE);
+                                    goto FAIL;
+                                }
                                 break;
                         }
                     }
@@ -782,6 +904,28 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
                             response = new RDMMessage(ERDM_NackReason.FORMAT_ERROR) { Parameter = rdmMessage.Parameter, Command = rdmMessage.Command | ERDM_Command.RESPONSE };
 
                         goto FAIL;
+                    }
+
+                    // the value is stored only once the request is valid and the answer is built
+                    if (store && response is not null && response.ResponseType == ERDM_ResponseType.ACK)
+                    {
+                        bool valueAdded = false;
+                        object oldValue = null;
+                        parameterValues.AddOrUpdate(rdmMessage.Parameter, (_) =>
+                        {
+                            valueAdded = true;
+                            return rdmMessage.Value;
+                        }, (_, old) =>
+                        {
+                            valueAdded = false;
+                            oldValue = old;
+                            return rdmMessage.Value;
+                        });
+                        // raise the events after the value is stored, so handlers already read the new value
+                        if (valueAdded)
+                            InvokeParameterValueAdded(new ParameterValueAddedEventArgs(rdmMessage.Parameter, rdmMessage.Value));
+                        else
+                            InvokeParameterValueChanged(new ParameterValueChangedEventArgs(rdmMessage.Parameter, rdmMessage.Value, oldValue));
                     }
                 }
                 else if (Parameters.Contains(rdmMessage.Parameter))//Parameter is not in parameterValues
@@ -848,26 +992,35 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
             goto FAIL;
         }
     FAIL:
-        if (rdmMessage.SubDevice == SubDevice.Broadcast) // no Response on Broadcast Subdevice, because this can't work on a if there are more then one Device responding on a singel line.
-            return null;
-        if (rdmMessage.DestUID.IsBroadcast) // no Response on Broadcast
-            return null;
-        if (response == null)
+        // a request to all sub-devices is answered by the root for all of them (see routeToSubDevices)
+        return finalizeResponse(rdmMessage, response, allCall);
+    }
+
+    /// <summary>Whether the sub-device ranges of a define allow a command addressed to <paramref name="subDevice"/>; no ranges: all.</summary>
+    private static bool isAllowedFor(Metadata.JSON.SubdevicesForRequests[] ranges, SubDevice subDevice)
+    {
+        if (ranges is null || ranges.Length == 0)
+            return true;
+        foreach (var range in ranges)
         {
-
+            if (range.EnumValue is Metadata.JSON.SubdevicesForRequests.ESubdevicesForRequests kind)
+            {
+                if (kind == Metadata.JSON.SubdevicesForRequests.ESubdevicesForRequests.Root && subDevice.IsRoot)
+                    return true;
+                if (kind == Metadata.JSON.SubdevicesForRequests.ESubdevicesForRequests.Broadcast && subDevice.IsBroadcast)
+                    return true;
+                if (kind == Metadata.JSON.SubdevicesForRequests.ESubdevicesForRequests.Subdevices && !subDevice.IsRoot && !subDevice.IsBroadcast)
+                    return true;
+            }
+            else if (range.ObjectValue is Metadata.JSON.SubdeviceType type)
+            {
+                if (type.Value is ushort value && value == subDevice.ID)
+                    return true;
+                if (type.Range is Metadata.JSON.SubdeviceRange r && subDevice.ID >= r.Minimum && subDevice.ID <= r.Maximum)
+                    return true;
+            }
         }
-
-        response ??= new RDMMessage(ERDM_NackReason.UNKNOWN_PID) { Parameter = rdmMessage.Parameter, Command = rdmMessage.Command | ERDM_Command.RESPONSE };
-
-        response.TransactionCounter = rdmMessage.TransactionCounter;
-        response.SourceUID = rdmMessage.DestUID;
-        response.DestUID = rdmMessage.SourceUID;
-        response.SubDevice = rdmMessage.SubDevice;
-        if (response.ResponseType == ERDM_ResponseType.NACK_REASON)
-        {
-            Logger?.LogTrace($"RDM NACK: {response.NackReason} for Parameter: {response.Parameter} on Device: {this.UID} with Subdevice: {response.SubDevice}");
-        }
-        return response;
+        return false;
     }
 
     public sealed override IReadOnlyDictionary<ERDM_Parameter, object> GetAllParameterValues()
@@ -930,31 +1083,33 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
     }
 
 
+    /// <summary>
+    /// E1.20 10.3.2: the status messages of the requested type and above that this controller did not get yet, at most 25 at once
+    /// (ACK_OVERFLOW when more are waiting). STATUS_NONE returns none. The root also reports the messages of its sub-devices, each sub-device
+    /// only from its SUB_DEVICE_STATUS_REPORT_THRESHOLD on (10.3.5). A delivered message is not sent again, unless it changes (e.g. cleared).
+    /// </summary>
     private void fillRDMMessageWithStatusMessageData(ControllerCommunicationCache controllerCache, ERDM_Status statusCode, ref RDMMessage rdmMessage)
     {
-        var lastSendStatusMessageID = controllerCache.GetLastSendStatusMessageID(statusCode);
-        var _messages = StatusMessages.Where(s => s.Key > lastSendStatusMessageID && matchStausCode(statusCode, s.Value)).OrderBy(s => s.Key).ToList();
-        if (_messages.Count() != 0)
+        if (statusCode == ERDM_Status.NONE)
+            return;
+
+        var pending = collectStatusMessages()
+            .Where(m => matchStausCode(statusCode, m.Message) && !controllerCache.IsStatusMessageDelivered(m.SubDevice, m.Key, m.Message))
+            .ToList();
+        if (pending.Count == 0)
+            return;
+
+        var sent = pending.Take(25).ToList();
+        List<byte> data = new List<byte>();
+        foreach (var m in sent)
         {
-            byte count = 0;
-            List<byte> data = new List<byte>();
-            Dictionary<int, RDMStatusMessage> parsedMessages = new Dictionary<int, RDMStatusMessage>();
-            while (count < 25 && _messages.Count != 0)
-            {
-                var pair = _messages.First();
-                parsedMessages.Add(pair.Key, pair.Value);
-                data.AddRange(pair.Value.ToPayloadData());
-                _messages.RemoveAt(0);
-                count++;
-            }
-            if (parsedMessages.Count != 0)
-            {
-                controllerCache.SetLastSendStatusMessageID(statusCode, _messages.Count == 0 ? -1 : parsedMessages.Max(s => s.Key));
-                if (_messages.Count != 0)
-                    rdmMessage.PortID_or_Responsetype = (byte)ERDM_ResponseType.ACK_OVERFLOW;
-                rdmMessage.ParameterData = data.ToArray();
-            }
+            data.AddRange(m.Message.ToPayloadData());
+            controllerCache.SetStatusMessageDelivered(m.SubDevice, m.Key, m.Message);
         }
+        if (pending.Count > sent.Count)
+            rdmMessage.PortID_or_Responsetype = (byte)ERDM_ResponseType.ACK_OVERFLOW;
+        rdmMessage.ParameterData = data.ToArray();
+
         static bool matchStausCode(ERDM_Status statusCode, RDMStatusMessage statusMessage)
         {
             if (statusCode == ERDM_Status.GET_LAST_MESSAGE)
@@ -966,6 +1121,29 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
             var statusType = statusMessage.EStatusType & ~ERDM_Status.CLEARED;
 
             return statusType >= statusCode;
+        }
+    }
+
+    /// <summary>The status messages of this device and, for the root, of its sub-devices (from their report threshold on).</summary>
+    private IEnumerable<(ushort SubDevice, int Key, RDMStatusMessage Message)> collectStatusMessages()
+    {
+        var devices = new List<AbstractGeneratedRDMDevice> { this };
+        if (this.Subdevice.IsRoot && this.SubDevices is not null)
+            devices.AddRange(this.SubDevices.OfType<AbstractGeneratedRDMDevice>().Where(sd => !ReferenceEquals(sd, this) && !sd.Subdevice.IsRoot).OrderBy(sd => sd.Subdevice.ID));
+        foreach (var device in devices)
+        {
+            var messages = device.StatusMessages;
+            if (messages is null)
+                continue;
+            var threshold = device.Subdevice.IsRoot ? null : device.Modules.OfType<SubDeviceStatusReportThresholdModule>().FirstOrDefault();
+            foreach (var pair in messages.OrderBy(p => p.Key))
+            {
+                if (pair.Value is null || pair.Value.EStatusType == ERDM_Status.GET_LAST_MESSAGE)
+                    continue;
+                if (threshold is not null && !threshold.Reports(pair.Value.EStatusType))
+                    continue;
+                yield return (device.Subdevice.ID, pair.Key, pair.Value);
+            }
         }
     }
     private ControllerCommunicationCache getControllerCommunicationCache(UID uid)
@@ -1005,8 +1183,25 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
     private class OverflowCacheBag
     {
         public readonly ERDM_Parameter Parameter;
+        public readonly ERDM_Parameter ResponseParameter;
+        public readonly SubDevice SubDevice;
+        public readonly ERDM_Command Command;
+        private readonly byte[] requestData;
         public readonly DateTime CreationTime;
         public readonly Queue<byte[]> Cache = new Queue<byte[]>();
+
+        public OverflowCacheBag(RDMMessage request, ERDM_Parameter responseParameter, IReadOnlyCollection<byte[]> cache) : this(request.Parameter, cache)
+        {
+            ResponseParameter = responseParameter;
+            SubDevice = request.SubDevice;
+            Command = request.Command;
+            requestData = request.ParameterData ?? Array.Empty<byte>();
+        }
+
+        /// <summary>The request is the one that started the overflow again (same PID, sub-device, command and data).</summary>
+        public bool IsContinuedBy(RDMMessage request)
+            => request.Parameter == Parameter && request.SubDevice == SubDevice && request.Command == Command
+                && (request.ParameterData ?? Array.Empty<byte>()).AsSpan().SequenceEqual(requestData);
 
         public bool Timeouted
         {
@@ -1019,6 +1214,7 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
         public OverflowCacheBag(ERDM_Parameter parameter, IReadOnlyCollection<byte[]> cache)
         {
             Parameter = parameter;
+            ResponseParameter = parameter;
             CreationTime = DateTime.UtcNow;
             foreach (var c in cache)
                 Cache.Enqueue(c);
@@ -1058,6 +1254,21 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
 
             lastSendStatusMessageID.AddOrUpdate(statusCode, id, (o, p) => id);
         }
+        /// <summary>
+        /// What each status message was when it was sent to this controller, per sub-device and key: a message that changes (e.g. cleared)
+        /// or a new message under a key used before is sent again.
+        /// </summary>
+        private readonly ConcurrentDictionary<(ushort SubDevice, int Key), (ERDM_Status Type, ushort Id, short Value1, short Value2)> deliveredStatusMessages = new();
+
+        private static (ERDM_Status, ushort, short, short) fingerprint(RDMStatusMessage message)
+            => (message.EStatusType, message.StatusMessage, message.DataValue1, message.DataValue2);
+
+        public bool IsStatusMessageDelivered(ushort subDevice, int key, RDMStatusMessage message)
+            => deliveredStatusMessages.TryGetValue((subDevice, key), out var delivered) && delivered == fingerprint(message);
+
+        public void SetStatusMessageDelivered(ushort subDevice, int key, RDMStatusMessage message)
+            => deliveredStatusMessages[(subDevice, key)] = fingerprint(message);
+
         public void SetLastSendQueuedOrStatusRDMMessageResponse(RDMMessage rdmMessage)
         {
             lastSendQueuedOrStatusRDMMessageResponse = rdmMessage;

@@ -718,7 +718,7 @@ public class TestEndpointsModlue
             Assert.That(response.Value, Is.Null);
         }
 
-        request.ParameterData = Tools.ValueToData((ushort)1);
+        request.ParameterData = Tools.ValueToData((ushort)3);
         response = generated.ProcessRequestMessage_Internal(request);
         Assert.That(response, Is.Not.Null);
         using (Assert.EnterMultipleScope())
@@ -736,16 +736,16 @@ public class TestEndpointsModlue
         var getDiscoveryStateResponse = (GetDiscoveryStateResponse)response.Value;
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(getDiscoveryStateResponse.EndpointId, Is.EqualTo(1));
+            Assert.That(getDiscoveryStateResponse.EndpointId, Is.EqualTo(3));
             Assert.That(getDiscoveryStateResponse.DiscoveryState, Is.EqualTo(ERDM_DiscoveryState.INCOMPLETE));
             Assert.That(getDiscoveryStateResponse.DeviceCount, Is.Zero);
         }
         #endregion
 
-        endpointsModule.Endpoints.First(x => x.EndpointId == 1).DiscoveryState = ERDM_DiscoveryState.FULL;
-        endpointsModule.Endpoints.First(x => x.EndpointId == 1).DiscoveryStateCount = 4;
+        endpointsModule.Endpoints.First(x => x.EndpointId == 3).DiscoveryState = ERDM_DiscoveryState.FULL;
+        endpointsModule.Endpoints.First(x => x.EndpointId == 3).DiscoveryStateCount = 4;
 
-        request.ParameterData = Tools.ValueToData((ushort)1);
+        request.ParameterData = Tools.ValueToData((ushort)3);
         response = generated.ProcessRequestMessage_Internal(request);
         Assert.That(response, Is.Not.Null);
         using (Assert.EnterMultipleScope())
@@ -763,13 +763,13 @@ public class TestEndpointsModlue
         getDiscoveryStateResponse = (GetDiscoveryStateResponse)response.Value;
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(getDiscoveryStateResponse.EndpointId, Is.EqualTo(1));
+            Assert.That(getDiscoveryStateResponse.EndpointId, Is.EqualTo(3));
             Assert.That(getDiscoveryStateResponse.DiscoveryState, Is.EqualTo(ERDM_DiscoveryState.FULL));
             Assert.That(getDiscoveryStateResponse.DeviceCount, Is.EqualTo(4));
         }
 
-        endpointsModule.Endpoints.First(x => x.EndpointId == 1).DiscoveryState = ERDM_DiscoveryState.INCOMPLETE;
-        endpointsModule.Endpoints.First(x => x.EndpointId == 1).DiscoveryStateCount = 0;
+        endpointsModule.Endpoints.First(x => x.EndpointId == 3).DiscoveryState = ERDM_DiscoveryState.INCOMPLETE;
+        endpointsModule.Endpoints.First(x => x.EndpointId == 3).DiscoveryStateCount = 0;
     }
 
     [Test, DependsOnTest(nameof(TestGetDISCOVERY_STATE))]
@@ -806,7 +806,7 @@ public class TestEndpointsModlue
             Assert.That(response.Value, Is.Null);
         }
 
-        request.ParameterData = Tools.ValueToData((ushort)1);
+        request.ParameterData = Tools.ValueToData((ushort)3);
         response = generated.ProcessRequestMessage_Internal(request);
         Assert.That(response, Is.Not.Null);
         using (Assert.EnterMultipleScope())
@@ -824,14 +824,14 @@ public class TestEndpointsModlue
         var getSetEndpointBackgroundDiscovery = (GetSetEndpointBackgroundDiscovery)response.Value;
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(getSetEndpointBackgroundDiscovery.EndpointId, Is.EqualTo(1));
+            Assert.That(getSetEndpointBackgroundDiscovery.EndpointId, Is.EqualTo(3));
             Assert.That(getSetEndpointBackgroundDiscovery.BackgroundDiscovery, Is.False);
         }
         #endregion
 
-        endpointsModule.Endpoints.First(x => x.EndpointId == 1).BackgroundDiscovery = true;
+        endpointsModule.Endpoints.First(x => x.EndpointId == 3).BackgroundDiscovery = true;
 
-        request.ParameterData = Tools.ValueToData((ushort)1);
+        request.ParameterData = Tools.ValueToData((ushort)3);
         response = generated.ProcessRequestMessage_Internal(request);
         Assert.That(response, Is.Not.Null);
         using (Assert.EnterMultipleScope())
@@ -849,11 +849,11 @@ public class TestEndpointsModlue
         getSetEndpointBackgroundDiscovery = (GetSetEndpointBackgroundDiscovery)response.Value;
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(getSetEndpointBackgroundDiscovery.EndpointId, Is.EqualTo(1));
+            Assert.That(getSetEndpointBackgroundDiscovery.EndpointId, Is.EqualTo(3));
             Assert.That(getSetEndpointBackgroundDiscovery.BackgroundDiscovery, Is.True);
         }
 
-        endpointsModule.Endpoints.First(x => x.EndpointId == 1).BackgroundDiscovery = false;
+        endpointsModule.Endpoints.First(x => x.EndpointId == 3).BackgroundDiscovery = false;
     }
 
     [Test, DependsOnTest(nameof(TestGetBACKGROUND_DISCOVERY))]
@@ -1252,6 +1252,8 @@ public class TestEndpointsModlue
             Assert.That(getBindingAndControlFieldsResponse.BindingUID, Is.EqualTo(bindingUid));
         }
 
+        // a responder on the endpoint without control fields is answered with zeros
+        ((EndpointMock)endpointsModule.Endpoints.First(endpoint => endpoint.EndpointId == 6)).AddResponder(uid);
         ((EndpointMock)endpointsModule.Endpoints.First(endpoint => endpoint.EndpointId == 6)).RemoveBindingControlField(uid);
 
         response = generated.ProcessRequestMessage_Internal(request);
@@ -1277,6 +1279,12 @@ public class TestEndpointsModlue
             Assert.That(getBindingAndControlFieldsResponse.BindingUID, Is.EqualTo(UID.Empty));
         }
 
+        // E1.37-7 6.14: a UID that does not exist for that endpoint
+        ((EndpointMock)endpointsModule.Endpoints.First(endpoint => endpoint.EndpointId == 6)).RemoveResponder(uid);
+        response = generated.ProcessRequestMessage_Internal(request);
+        Assert.That(response, Is.Not.Null);
+        Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.UNKNOWN_UID));
+
 
         request.ParameterData = Tools.ValueToData((ushort)60).Concat(Tools.ValueToData(uid)).ToArray();
         response = generated.ProcessRequestMessage_Internal(request);
@@ -1289,7 +1297,7 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.BINDING_CONTROL_FIELDS));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.NACK_REASON));
-            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.DATA_OUT_OF_RANGE));
+            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.ENDPOINT_NUMBER_INVALID));
             Assert.That(response.Value, Is.Null);
         }
     }
@@ -1481,8 +1489,8 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.IDENTIFY_ENDPOINT));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(0));
-            Assert.That(response.Value, Is.Null);
+            Assert.That(response.ParameterData, Has.Length.EqualTo(2));
+            Assert.That(response.Value, Is.Not.Null, "the Endpoint ID");
             Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 1).Identify, Is.True);
             Assert.That(changed, Is.True);
         }
@@ -1502,8 +1510,8 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.IDENTIFY_ENDPOINT));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(0));
-            Assert.That(response.Value, Is.Null);
+            Assert.That(response.ParameterData, Has.Length.EqualTo(2));
+            Assert.That(response.Value, Is.Not.Null, "the Endpoint ID");
             Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 1).Identify, Is.False);
             Assert.That(changed, Is.True);
         }
@@ -1521,7 +1529,7 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.IDENTIFY_ENDPOINT));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.NACK_REASON));
-            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.DATA_OUT_OF_RANGE));
+            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.ENDPOINT_NUMBER_INVALID));
         }
 
         request.SourceUID = new UID(0xeeee, 0xf0f0f0f0); //Hardware Failure trigger
@@ -1595,8 +1603,8 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.ENDPOINT_TO_UNIVERSE));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(0));
-            Assert.That(response.Value, Is.Null);
+            Assert.That(response.ParameterData, Has.Length.EqualTo(2));
+            Assert.That(response.Value, Is.Not.Null, "the Endpoint ID");
             Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 1).Universe, Is.EqualTo(99));
             Assert.That(changed, Is.True);
         }
@@ -1616,8 +1624,8 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.ENDPOINT_TO_UNIVERSE));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(0));
-            Assert.That(response.Value, Is.Null);
+            Assert.That(response.ParameterData, Has.Length.EqualTo(2));
+            Assert.That(response.Value, Is.Not.Null, "the Endpoint ID");
             Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 1).Universe, Is.EqualTo(1));
             Assert.That(changed, Is.True);
         }
@@ -1635,7 +1643,7 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.ENDPOINT_TO_UNIVERSE));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.NACK_REASON));
-            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.DATA_OUT_OF_RANGE));
+            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.ENDPOINT_NUMBER_INVALID));
         }
 
         request.SourceUID = new UID(0xeeee, 0xf0f0f0f0); //Hardware Failure trigger
@@ -1709,8 +1717,8 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.ENDPOINT_MODE));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(0));
-            Assert.That(response.Value, Is.Null);
+            Assert.That(response.ParameterData, Has.Length.EqualTo(2));
+            Assert.That(response.Value, Is.Not.Null, "the Endpoint ID");
             Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 1).Mode, Is.EqualTo(ERDM_EndpointMode.DISABLED));
             Assert.That(changed, Is.True);
         }
@@ -1730,8 +1738,8 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.ENDPOINT_MODE));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(0));
-            Assert.That(response.Value, Is.Null);
+            Assert.That(response.ParameterData, Has.Length.EqualTo(2));
+            Assert.That(response.Value, Is.Not.Null, "the Endpoint ID");
             Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 1).Mode, Is.EqualTo(ERDM_EndpointMode.INPUT));
             Assert.That(changed, Is.True);
         }
@@ -1749,7 +1757,7 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.ENDPOINT_MODE));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.NACK_REASON));
-            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.DATA_OUT_OF_RANGE));
+            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.ENDPOINT_NUMBER_INVALID));
         }
 
         request.SourceUID = new UID(0xeeee, 0xf0f0f0f0); //Hardware Failure trigger
@@ -1823,8 +1831,8 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.ENDPOINT_LABEL));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(0));
-            Assert.That(response.Value, Is.Null);
+            Assert.That(response.ParameterData, Has.Length.EqualTo(2));
+            Assert.That(response.Value, Is.Not.Null, "the Endpoint ID");
             Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 1).Lable, Is.EqualTo("Test Endpoint Input 1 renamed"));
             Assert.That(changed, Is.True);
         }
@@ -1844,8 +1852,8 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.ENDPOINT_LABEL));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(0));
-            Assert.That(response.Value, Is.Null);
+            Assert.That(response.ParameterData, Has.Length.EqualTo(2));
+            Assert.That(response.Value, Is.Not.Null, "the Endpoint ID");
             Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 1).Lable, Is.EqualTo("Test Endpoint Input 1"));
             Assert.That(changed, Is.True);
         }
@@ -1863,7 +1871,7 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.ENDPOINT_LABEL));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.NACK_REASON));
-            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.DATA_OUT_OF_RANGE));
+            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.ENDPOINT_NUMBER_INVALID));
         }
 
         request.SourceUID = new UID(0xeeee, 0xf0f0f0f0); //Hardware Failure trigger
@@ -1937,8 +1945,8 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.RDM_TRAFFIC_ENABLE));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(0));
-            Assert.That(response.Value, Is.Null);
+            Assert.That(response.ParameterData, Has.Length.EqualTo(2));
+            Assert.That(response.Value, Is.Not.Null, "the Endpoint ID");
             Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 1).RDMTraffic, Is.False);
             Assert.That(changed, Is.True);
         }
@@ -1958,8 +1966,8 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.RDM_TRAFFIC_ENABLE));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(0));
-            Assert.That(response.Value, Is.Null);
+            Assert.That(response.ParameterData, Has.Length.EqualTo(2));
+            Assert.That(response.Value, Is.Not.Null, "the Endpoint ID");
             Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 1).RDMTraffic, Is.True);
             Assert.That(changed, Is.True);
         }
@@ -1977,7 +1985,7 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.RDM_TRAFFIC_ENABLE));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.NACK_REASON));
-            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.DATA_OUT_OF_RANGE));
+            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.ENDPOINT_NUMBER_INVALID));
         }
 
         request.SourceUID = new UID(0xeeee, 0xf0f0f0f0); //Hardware Failure trigger
@@ -2027,17 +2035,17 @@ public class TestEndpointsModlue
             Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.FORMAT_ERROR));
             Assert.That(response.Value, Is.Null);
 
-            Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 1).DiscoveryState, Is.EqualTo(ERDM_DiscoveryState.INCOMPLETE));
+            Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 3).DiscoveryState, Is.EqualTo(ERDM_DiscoveryState.INCOMPLETE));
         }
 
         bool changed = false;
-        endpointsModule.Endpoints.First(x => x.EndpointId == 1).PropertyChanged += (s, e) =>
+        endpointsModule.Endpoints.First(x => x.EndpointId == 3).PropertyChanged += (s, e) =>
         {
             if (e.PropertyName == nameof(Endpoint.DiscoveryState))
                 changed = true;
         };
 
-        var payload = new SetDiscoveryStateRequest(1, ERDM_DiscoveryState.FULL);
+        var payload = new SetDiscoveryStateRequest(3, ERDM_DiscoveryState.FULL);
 
         request.ParameterData = Tools.ValueToData(payload);
         response = generated.ProcessRequestMessage_Internal(request);
@@ -2050,15 +2058,17 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.DISCOVERY_STATE));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(0));
-            Assert.That(response.Value, Is.Null);
-            Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 1).DiscoveryState, Is.EqualTo(ERDM_DiscoveryState.FULL));
+            Assert.That(response.ParameterData, Has.Length.EqualTo(2));
+            Assert.That(response.Value, Is.Not.Null, "the Endpoint ID");
+            // the simulated discovery ends at once (E1.37-7 6.8): not active, with the number of responders found
+            Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 3).DiscoveryState, Is.EqualTo(ERDM_DiscoveryState.NOT_ACTIVE));
+            Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 3).DiscoveryStateCount, Is.Zero);
             Assert.That(changed, Is.True);
         }
         #endregion
 
         changed = false;
-        payload = new SetDiscoveryStateRequest(1, ERDM_DiscoveryState.INCOMPLETE);
+        payload = new SetDiscoveryStateRequest(3, ERDM_DiscoveryState.NOT_ACTIVE);
 
         request.ParameterData = Tools.ValueToData(payload);
         response = generated.ProcessRequestMessage_Internal(request);
@@ -2071,13 +2081,27 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.DISCOVERY_STATE));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(0));
-            Assert.That(response.Value, Is.Null);
-            Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 1).DiscoveryState, Is.EqualTo(ERDM_DiscoveryState.INCOMPLETE));
-            Assert.That(changed, Is.True);
+            Assert.That(response.ParameterData, Has.Length.EqualTo(2));
+            Assert.That(response.Value, Is.Not.Null, "the Endpoint ID");
+            Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 3).DiscoveryState, Is.EqualTo(ERDM_DiscoveryState.NOT_ACTIVE));
+            Assert.That(changed, Is.False, "it was not active");
         }
 
-        payload = new SetDiscoveryStateRequest(20, ERDM_DiscoveryState.INCOMPLETE);
+        // E1.37-7 6.8: DISCOVERY_INCOMPLETE can not be set
+        payload = new SetDiscoveryStateRequest(3, ERDM_DiscoveryState.INCOMPLETE);
+        request.ParameterData = Tools.ValueToData(payload);
+        response = generated.ProcessRequestMessage_Internal(request);
+        Assert.That(response, Is.Not.Null);
+        Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.ACTION_NOT_SUPPORTED));
+
+        // E1.37-7 6.8: no discovery on an endpoint in Input Mode
+        payload = new SetDiscoveryStateRequest(1, ERDM_DiscoveryState.FULL);
+        request.ParameterData = Tools.ValueToData(payload);
+        response = generated.ProcessRequestMessage_Internal(request);
+        Assert.That(response, Is.Not.Null);
+        Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.INVALID_ENDPOINT_MODE));
+
+        payload = new SetDiscoveryStateRequest(20, ERDM_DiscoveryState.FULL);
 
         request.ParameterData = Tools.ValueToData(payload);
         response = generated.ProcessRequestMessage_Internal(request);
@@ -2090,11 +2114,11 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.DISCOVERY_STATE));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.NACK_REASON));
-            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.DATA_OUT_OF_RANGE));
+            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.ENDPOINT_NUMBER_INVALID));
         }
 
         request.SourceUID = new UID(0xeeee, 0xf0f0f0f0); //Hardware Failure trigger
-        payload = new SetDiscoveryStateRequest(1, ERDM_DiscoveryState.INCOMPLETE);
+        payload = new SetDiscoveryStateRequest(3, ERDM_DiscoveryState.FULL);
         request.ParameterData = Tools.ValueToData(payload);
         response = generated.ProcessRequestMessage_Internal(request);
         Assert.That(response, Is.Not.Null);
@@ -2141,17 +2165,17 @@ public class TestEndpointsModlue
             Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.FORMAT_ERROR));
             Assert.That(response.Value, Is.Null);
 
-            Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 1).BackgroundDiscovery, Is.False);
+            Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 3).BackgroundDiscovery, Is.False);
         }
 
         bool changed = false;
-        endpointsModule.Endpoints.First(x => x.EndpointId == 1).PropertyChanged += (s, e) =>
+        endpointsModule.Endpoints.First(x => x.EndpointId == 3).PropertyChanged += (s, e) =>
         {
             if (e.PropertyName == nameof(Endpoint.BackgroundDiscovery))
                 changed = true;
         };
 
-        var payload = new GetSetEndpointBackgroundDiscovery(1, true);
+        var payload = new GetSetEndpointBackgroundDiscovery(3, true);
 
         request.ParameterData = Tools.ValueToData(payload);
         response = generated.ProcessRequestMessage_Internal(request);
@@ -2164,15 +2188,15 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.BACKGROUND_DISCOVERY));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(0));
-            Assert.That(response.Value, Is.Null);
-            Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 1).BackgroundDiscovery, Is.True);
+            Assert.That(response.ParameterData, Has.Length.EqualTo(2));
+            Assert.That(response.Value, Is.Not.Null, "the Endpoint ID");
+            Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 3).BackgroundDiscovery, Is.True);
             Assert.That(changed, Is.True);
         }
         #endregion
 
         changed = false;
-        payload = new GetSetEndpointBackgroundDiscovery(1, false);
+        payload = new GetSetEndpointBackgroundDiscovery(3, false);
 
         request.ParameterData = Tools.ValueToData(payload);
         response = generated.ProcessRequestMessage_Internal(request);
@@ -2185,9 +2209,9 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.BACKGROUND_DISCOVERY));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(0));
-            Assert.That(response.Value, Is.Null);
-            Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 1).BackgroundDiscovery, Is.False);
+            Assert.That(response.ParameterData, Has.Length.EqualTo(2));
+            Assert.That(response.Value, Is.Not.Null, "the Endpoint ID");
+            Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 3).BackgroundDiscovery, Is.False);
             Assert.That(changed, Is.True);
         }
 
@@ -2204,11 +2228,11 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.BACKGROUND_DISCOVERY));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.NACK_REASON));
-            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.DATA_OUT_OF_RANGE));
+            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.ENDPOINT_NUMBER_INVALID));
         }
 
         request.SourceUID = new UID(0xeeee, 0xf0f0f0f0); //Hardware Failure trigger
-        payload = new GetSetEndpointBackgroundDiscovery(1, false);
+        payload = new GetSetEndpointBackgroundDiscovery(3, false);
         request.ParameterData = Tools.ValueToData(payload);
         response = generated.ProcessRequestMessage_Internal(request);
         Assert.That(response, Is.Not.Null);
@@ -2277,8 +2301,8 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.ENDPOINT_TIMING));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(0));
-            Assert.That(response.Value, Is.Null);
+            Assert.That(response.ParameterData, Has.Length.EqualTo(2));
+            Assert.That(response.Value, Is.Not.Null, "the Endpoint ID");
             Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 1).Timing, Is.EqualTo(4));
             Assert.That(changed, Is.True);
         }
@@ -2298,8 +2322,8 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.ENDPOINT_TIMING));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
-            Assert.That(response.ParameterData, Has.Length.EqualTo(0));
-            Assert.That(response.Value, Is.Null);
+            Assert.That(response.ParameterData, Has.Length.EqualTo(2));
+            Assert.That(response.Value, Is.Not.Null, "the Endpoint ID");
             Assert.That(endpointsModule.Endpoints.First(x => x.EndpointId == 1).Timing, Is.EqualTo(2));
             Assert.That(changed, Is.True);
         }
@@ -2317,7 +2341,7 @@ public class TestEndpointsModlue
             Assert.That(response.Parameter, Is.EqualTo(ERDM_Parameter.ENDPOINT_TIMING));
             Assert.That(response.SubDevice, Is.EqualTo(SubDevice.Root));
             Assert.That(response.ResponseType, Is.EqualTo(ERDM_ResponseType.NACK_REASON));
-            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.DATA_OUT_OF_RANGE));
+            Assert.That(response.NackReason, Is.EqualTo(ERDM_NackReason.ENDPOINT_NUMBER_INVALID));
         }
 
         request.SourceUID = new UID(0xeeee, 0xf0f0f0f0); //Hardware Failure trigger
@@ -2543,6 +2567,9 @@ public class TestEndpointsModlue
             this.Mode = ERDM_EndpointMode.OUTPUT;
             base.Lable = $"Test Endpoint Output {endpointId}"; ;
             base.Timing = 3;
+            // discovery is only available on an endpoint that is not in Input Mode (E1.37-7 6.8, 6.9)
+            base.DiscoveryState = ERDM_DiscoveryState.INCOMPLETE;
+            base.BackgroundDiscovery = false;
         }
     }
 }
