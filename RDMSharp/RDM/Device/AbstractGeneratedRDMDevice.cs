@@ -578,7 +578,7 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
                 MetadataJSONObjectDefine define = null;
                 try
                 {
-                    define = MetadataFactory.GetDefine(new ParameterBag(rdmMessage.Parameter, UID.ManufacturerID));
+                    define = MetadataFactory.GetDefine(new ParameterBag(rdmMessage.Parameter, UID.ManufacturerID, DeviceInfo?.DeviceModelId, DeviceInfo?.SoftwareVersionId));
                 }
                 catch (DefineNotFoundException)
                 {

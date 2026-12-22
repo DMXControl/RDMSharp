@@ -151,7 +151,7 @@ public class TestLockModuleBehaviour
         }
 
         module.LockState = 2;
-        await Wait.UntilAsync(() => generatedModule.LockState == 2);
+        await Wait.UntilAsync(() => generatedModule.LockState == 2 && module.LockState == 2);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(generatedModule.LockState, Is.EqualTo(2));

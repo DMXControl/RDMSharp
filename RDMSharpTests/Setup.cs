@@ -13,7 +13,32 @@ public class GlobalTestSetup
     /// A request this returns true for is not answered at all, like a device that is silent for this parameter or too busy to answer
     /// (retries of the request are dropped as well). Tests that set it have to reset it to null.
     /// </summary>
-    public static Func<RDMMessage, bool>? DropRequest { get; set; }
+    /// <remarks>
+    /// Tests run in parallel: every test that sets it adds its own filter (each sees every request, a request is dropped if one of
+    /// them says so), null removes the filter of the same test.
+    /// </remarks>
+    public static Func<RDMMessage, bool>? DropRequest
+    {
+        get => dropRequest;
+        set
+        {
+            // the test that sets it (the same in its SetUp, the test itself and its TearDown)
+            string test = TestContext.CurrentContext?.Test?.ID ?? string.Empty;
+            if (value is null)
+                dropRequests.TryRemove(test, out _);
+            else
+                dropRequests[test] = value;
+        }
+    }
+    private static readonly ConcurrentDictionary<string, Func<RDMMessage, bool>> dropRequests = new ConcurrentDictionary<string, Func<RDMMessage, bool>>();
+    private static bool dropRequest(RDMMessage message)
+    {
+        bool drop = false;
+        // every filter sees the request: some only record what was asked
+        foreach (var filter in dropRequests.Values)
+            drop |= filter(message);
+        return drop;
+    }
     [OneTimeSetUp]
     public async Task GlobalSetUp()
     {

@@ -130,6 +130,7 @@ public static partial class MetadataFactory
                     if (result.IsValid)
                     {
                         MetadataJSONObjectDefine jsonDefine = JsonSerializer.Deserialize<MetadataJSONObjectDefine>(metadataBag.Content);
+                        registerModelDefineOfStandardParameter(jsonDefine);
                         defines.AddOrUpdate(schema,
                             _ => new List<MetadataJSONObjectDefine> { jsonDefine },
                             (_, list) =>
@@ -415,6 +416,8 @@ public static partial class MetadataFactory
             return defines[version].FirstOrDefault(d => d.PID == (ushort)parameter.PID);
 
         var possibleDefines = defines[version].FindAll(d => d.PID == (ushort)parameter.PID && d.ManufacturerID == parameter.ManufacturerID);
+        if ((ushort)parameter.PID < 0x8000 && parameter.ManufacturerID != 0)
+            possibleDefines.AddRange(addedModelDefinesOf((ushort)parameter.PID, parameter.ManufacturerID));
         if (possibleDefines.Count != 0)
             return selectDefine(possibleDefines, parameter);
         // a manufacturer parameter with the Parameter Data of a standard parameter (RegisterPayloadOfStandardParameter)
@@ -570,12 +573,19 @@ public static partial class MetadataFactory
 
     public static Type GetDefinedDataTreeObjectType(MetadataJSONObjectDefine define, Command.ECommandDublicate commandType)
     {
+        // a manufacturer's own define of a standard parameter has its own layout: not the class of the standard
+        if (define.PID < 0x8000 && define.ManufacturerID != 0)
+            return getDefinedDataTreeObjectTypeOfManufacturer((EManufacturer)define.ManufacturerID, (ERDM_Parameter)define.PID, commandType);
         return GetDefinedDataTreeObjectType((EManufacturer)define.ManufacturerID, (ERDM_Parameter)define.PID, commandType);
     }
     public static Type GetDefinedDataTreeObjectType(MetadataJSONObjectDefine define, ERDM_Command command)
     {
-        Command.ECommandDublicate commandType = Tools.ConvertCommandDublicateToCommand(command);
-        return GetDefinedDataTreeObjectType((EManufacturer)define.ManufacturerID, (ERDM_Parameter)define.PID, commandType);
+        return GetDefinedDataTreeObjectType(define, Tools.ConvertCommandDublicateToCommand(command));
+    }
+    private static Type getDefinedDataTreeObjectTypeOfManufacturer(EManufacturer manufacturer, ERDM_Parameter parameter, Command.ECommandDublicate commandType)
+    {
+        return DefinedDataTreeObjects.FirstOrDefault(t => t.GetCustomAttributes<DataTreeObjectAttribute>()
+            .Any(attribute => attribute.Parameter == parameter && attribute.Command == commandType && attribute.Manufacturer == manufacturer));
     }
     public static Type GetDefinedDataTreeObjectType(EManufacturer manufacturer, ERDM_Parameter parameter, ERDM_Command command)
     {
