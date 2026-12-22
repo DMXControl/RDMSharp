@@ -44,15 +44,30 @@ public sealed class ModulesExtension : AbstractModulesExtension
         if (parameters.Contains(ERDM_Parameter.STATUS_MESSAGES))
             _modules.Add(typeof(StatusMessagesModule));
 
+        // 0x0033 SUB_DEVICE_STATUS_REPORT_THRESHOLD (E1.20-2010)
+        // from which status type a sub device reports its messages
+        if (parameters.Contains(ERDM_Parameter.SUB_DEVICE_STATUS_REPORT_THRESHOLD))
+            _modules.Add(typeof(SubDeviceStatusReportThresholdModule));
+
         // 0x0034 QUEUED_MESSAGE_SENSOR_SUBSCRIBE (E1.20-2025)
         // the sensors whose values come by queued messages
         if (parameters.Contains(ERDM_Parameter.QUEUED_MESSAGE_SENSOR_SUBSCRIBE))
             _modules.Add(typeof(QueuedMessageSensorSubscribeModule));
 
+        // 0x0052 METADATA_PARAMETER_VERSION (E1.37-5-2024)
+        // the version of the define of each manufacturer specific parameter
+        if (parameters.Contains(ERDM_Parameter.METADATA_PARAMETER_VERSION))
+            _modules.Add(typeof(MetadataParameterVersionModule));
+
         // 0x0053 METADATA_JSON (E1.37-5-2024)
         // JSON metadata of manufacturer specific parameters
         if (parameters.Contains(ERDM_Parameter.METADATA_JSON))
             _modules.Add(typeof(MetadataJsonModule));
+
+        // 0x0054 METADATA_JSON_URL (E1.37-5-2024)
+        // where the JSON metadata can be downloaded
+        if (parameters.Contains(ERDM_Parameter.METADATA_JSON_URL))
+            _modules.Add(typeof(MetadataJsonUrlModule));
 
         // 0x0055 SUPPORTED_PARAMETERS_ENHANCED (E1.20-2025)
         // the supported parameters with their commands (GET, SET)

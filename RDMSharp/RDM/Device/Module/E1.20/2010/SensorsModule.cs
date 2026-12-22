@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace RDMSharp.RDM.Device.Module;
 
@@ -21,6 +22,9 @@ public sealed class SensorsModule : AbstractParameterIDModule
     };
 
     public override string DisplayName => _moduleDisplayName;
+
+    /// <summary>The sensor number that means all sensors of the device (RECORD_SENSORS, SENSOR_VALUE SET).</summary>
+    public const byte AllSensors = 0xFF;
 
     private readonly ConcurrentDictionary<byte, Sensor> sensors = new ConcurrentDictionary<byte, Sensor>();
     public IReadOnlyDictionary<byte, Sensor> Sensors
@@ -77,6 +81,35 @@ public sealed class SensorsModule : AbstractParameterIDModule
         _moduleName,
         _moduleParameters)
     {
+    }
+
+    /// <summary>The device can keep a recorded value (RECORD_SENSORS in its supported parameters; remote).</summary>
+    public bool CanRecord => ParentRemoteDevice?.DeviceModel?.GetSupportedNonBlueprintParameters()?.Any(p => p.Parameter == ERDM_Parameter.RECORD_SENSORS) ?? false;
+
+    /// <summary>
+    /// RECORD_SENSORS (E1.20 10.7.3): the device keeps the present value of the sensor as its recorded value (remote). The values are read
+    /// again afterwards.
+    /// </summary>
+    /// <param name="sensorId">The sensor, <see cref="AllSensors"/> for all of them.</param>
+    public async Task<bool> RecordSensors(byte sensorId = AllSensors)
+        => await setAndReadAgain(ERDM_Parameter.RECORD_SENSORS, sensorId);
+
+    /// <summary>
+    /// SET SENSOR_VALUE (E1.20 10.7.2): the device resets the lowest, highest and recorded value of the sensor to its present value (remote).
+    /// The answer of one sensor is its new value; for <see cref="AllSensors"/> the values are read again.
+    /// </summary>
+    /// <param name="sensorId">The sensor, <see cref="AllSensors"/> for all of them.</param>
+    public async Task<bool> ResetSensors(byte sensorId = AllSensors)
+        => await setAndReadAgain(ERDM_Parameter.SENSOR_VALUE, sensorId);
+
+    private async Task<bool> setAndReadAgain(ERDM_Parameter parameter, byte sensorId)
+    {
+        if (ParentRemoteDevice is null)
+            return false;
+        if (!await ParentRemoteDevice.SetParameter(parameter, sensorId))
+            return false;
+        ParentRemoteDevice.RefreshSoon(ERDM_Parameter.SENSOR_VALUE);
+        return true;
     }
 
     private static ERDM_Parameter[] getSupportedParameters(Sensor[] sensors)

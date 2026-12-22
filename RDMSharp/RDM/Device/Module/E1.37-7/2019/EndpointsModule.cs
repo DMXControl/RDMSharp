@@ -744,6 +744,28 @@ public sealed class EndpointsModule : AbstractParameterIDModule
         }
         return false;
     }
+    /// <summary>ENDPOINT_LABEL (E1.37-7 6.2.4): the name of the endpoint, at most 32 characters (remote).</summary>
+    public async Task<bool> SetLabel(ushort endpointId, string label)
+    {
+        var request = new GetSetEndpointLabel(endpointId, label);
+        if (await ParentRemoteDevice.SetParameter(ERDM_Parameter.ENDPOINT_LABEL, request))
+        {
+            var endpoint = Endpoints.FirstOrDefault(e => e.EndpointId == endpointId);
+            endpoint?.Lable = request.EndpointLabel;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// BINDING_CONTROL_FIELDS (E1.37-7 6.4.1): the control field and the binding UID of a responder on an endpoint, as the device
+    /// learned them in discovery (remote). Asked when needed, not kept: there is one answer per responder. <c>null</c> if the device
+    /// does not answer.
+    /// </summary>
+    public async Task<GetBindingAndControlFieldsResponse> GetBindingControlFields(ushort endpointId, UID responder)
+        => await ParentRemoteDevice.RequestParameterWithPayload(ERDM_Command.GET_COMMAND, ERDM_Parameter.BINDING_CONTROL_FIELDS,
+            new GetBindingAndControlFieldsRequest(endpointId, responder)) as GetBindingAndControlFieldsResponse;
+
     public async Task<bool> SetBackgroundQueuedStatusPolicy(byte backgroundQueuedStatusPolicy)
     {
         if (await ParentRemoteDevice.SetParameter(ERDM_Parameter.BACKGROUND_QUEUED_STATUS_POLICY, backgroundQueuedStatusPolicy))

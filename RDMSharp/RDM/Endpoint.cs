@@ -333,4 +333,11 @@ public class RemoteEndpoint : Endpoint
             return await _module.SetTiming(this.EndpointId, timing);
         return false;
     }
+    /// <summary>The name of the endpoint, at most 32 characters.</summary>
+    public async Task<bool> SetLabel(string label)
+        => await _module.SetLabel(this.EndpointId, label);
+
+    /// <summary>The control field and the binding UID the endpoint knows of <paramref name="responder"/>; <c>null</c> without an answer.</summary>
+    public async Task<PayloadObject.GetBindingAndControlFieldsResponse> GetBindingControlFields(UID responder)
+        => await _module.GetBindingControlFields(this.EndpointId, responder);
 }

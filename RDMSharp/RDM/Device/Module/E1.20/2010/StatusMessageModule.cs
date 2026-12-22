@@ -224,6 +224,18 @@ public sealed class StatusMessagesModule : AbstractParameterIDModule
             }
         return base.handleRequest(message);
     }
+    /// <summary>
+    /// Hands the messages to the generated device, which answers them: a sub device with a report threshold
+    /// (<see cref="SubDeviceStatusReportThresholdModule"/>) only those from the threshold on.
+    /// </summary>
+    internal void Publish()
+    {
+        if (ParentGeneratedDevice is null)
+            return;
+        var threshold = ParentGeneratedDevice.Modules.OfType<SubDeviceStatusReportThresholdModule>().FirstOrDefault();
+        ParentGeneratedDevice.setParameterValue(ERDM_Parameter.STATUS_MESSAGES,
+            this.statusMessages.Select(sm => sm.Value).Where(m => threshold?.Reports(m.EStatusType) ?? true).ToArray());
+    }
     public void AddStatusMessage(RDMStatusMessage statusMessage)
     {
         int id = 0;
@@ -231,7 +243,7 @@ public sealed class StatusMessagesModule : AbstractParameterIDModule
             id = this.statusMessages.Max(s => s.Key) + 1;
         if (this.statusMessages.TryAdd(id, statusMessage))
         {
-            this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.STATUS_MESSAGES, this.statusMessages.Select(sm => sm.Value).ToArray());
+            Publish();
             OnPropertyChanged(nameof(StatusMessages));
         }
     }
@@ -241,7 +253,7 @@ public sealed class StatusMessagesModule : AbstractParameterIDModule
         {
             s.Value.Clear();
         });
-        this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.STATUS_MESSAGES, this.statusMessages.Select(sm => sm.Value).ToArray());
+        Publish();
         OnPropertyChanged(nameof(StatusMessages));
     }
     public void RemoveStatusMessage(RDMStatusMessage statusMessage)
@@ -254,7 +266,7 @@ public sealed class StatusMessagesModule : AbstractParameterIDModule
         });
         if (succes)
         {
-            this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.STATUS_MESSAGES, this.statusMessages.Select(sm => sm.Value).ToArray());
+            Publish();
             OnPropertyChanged(nameof(StatusMessages));
         }
     }
