@@ -58,6 +58,32 @@ public class TestFactoryDefaultsModuleSpec
         Assert.That(response!.Value, Is.False);
     }
 
+    /// <summary>The start address and the personality are user settings: SET FACTORY_DEFAULTS sets them back to the ones the device was built with.</summary>
+    [Test]
+    public async Task TestStartAddressAndPersonalityAreReverted()
+    {
+        var uid = new UID(0x7B98, 0x0020);
+        var twoChannels = new GeneratedPersonality(2, "2CH", new Slot(0, ERDM_SlotCategory.INTENSITY, "Dimmer"), new Slot(1, ERDM_SlotCategory.INTENSITY, "Dimmer 2"));
+        using var generated = new ModuleSpecTestDevice(uid, SubDevice.Root, new DMX_PersonalityModule(1, ModuleSpecTestDevice.OneChannel, twoChannels), new FactoryDefaultsModule());
+        var address = generated.Modules.OfType<DMX_StartAddressModule>().Single();
+        var personality = generated.Modules.OfType<DMX_PersonalityModule>().Single();
+
+        address.DMXAddress = 100;
+        Assert.That(await personality.SetPersonality(2), Is.True);
+        Assert.That(generated.Modules.OfType<FactoryDefaultsModule>().Single().FactoryDefaults, Is.False);
+
+        var response = generated.ProcessRequestMessage_Internal(request(uid, ERDM_Command.SET_COMMAND, Array.Empty<byte>()));
+        Assert.That(response!.ResponseType, Is.EqualTo(ERDM_ResponseType.ACK));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(address.DMXAddress, Is.EqualTo(1));
+            Assert.That(personality.CurrentPersonalityId, Is.EqualTo(1));
+            Assert.That(generated.TryGetParameterValue(ERDM_Parameter.DMX_START_ADDRESS, out object storedAddress), Is.True);
+            Assert.That(storedAddress, Is.EqualTo((ushort)1));
+            Assert.That(generated.Modules.OfType<FactoryDefaultsModule>().Single().FactoryDefaults, Is.True);
+        }
+    }
+
     [Test]
     public void TestSetWithDataIsAFormatError()
     {

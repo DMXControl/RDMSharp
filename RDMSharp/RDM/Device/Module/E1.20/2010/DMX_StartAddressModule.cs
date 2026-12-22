@@ -13,6 +13,8 @@ public sealed class DMX_StartAddressModule : AbstractParameterIDModule
     public override string DisplayName => _moduleDisplayName;
 
     private ushort _dmxAddress;
+    /// <summary>The address the device was built with, its factory default (E1.20 10.5.6).</summary>
+    private readonly ushort _factoryAddress;
     public ushort? DMXAddress
     {
         get
@@ -58,6 +60,7 @@ public sealed class DMX_StartAddressModule : AbstractParameterIDModule
         _moduleParameter)
     {
         _dmxAddress = dmxAddress;
+        _factoryAddress = dmxAddress;
     }
     public DMX_StartAddressModule(AbstractRemoteRDMDevice remoteDevice) : base(
         remoteDevice,
@@ -69,6 +72,13 @@ public sealed class DMX_StartAddressModule : AbstractParameterIDModule
     protected override void OnParentGeneratedDeviceChanged(AbstractGeneratedRDMDevice device)
     {
         this.DMXAddress = _dmxAddress;
+    }
+
+    /// <summary>SET FACTORY_DEFAULTS (E1.20 10.5.6): the address the device was built with.</summary>
+    protected internal override void RestoreFactoryDefault()
+    {
+        if (ParentGeneratedDevice is not null && _factoryAddress is >= 1 and <= 512)
+            this.DMXAddress = _factoryAddress;
     }
     protected override void ParameterChanged(ERDM_Parameter parameter, object newValue, object index)
     {

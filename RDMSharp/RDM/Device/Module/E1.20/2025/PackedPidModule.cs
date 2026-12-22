@@ -2,6 +2,7 @@
 using RDMSharp.Metadata.JSON.OneOfTypes;
 using RDMSharp.PayloadObject;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -257,14 +258,30 @@ public sealed class PackedPidModule : AbstractParameterIDModule
         }
     }
 
-    /// <summary>Does the checked SETs one after the other; a device that still refuses one ends the list with the transaction NACK.</summary>
+    /// <summary>
+    /// Does the checked SETs one after the other. A device that still refuses one (its own range) ends the list with the transaction NACK,
+    /// and the entries done before are taken back: none of the list is acted on (E1.20-2025 10.4.7, 10.4.8).
+    /// </summary>
     private static RDMMessage applySets(RDMMessage message, ERDM_Parameter parameter, IReadOnlyList<(AbstractGeneratedRDMDevice Device, byte[] Data)> targets)
     {
+        var before = new List<(AbstractGeneratedRDMDevice Device, bool Had, object Value)>();
+        foreach (var device in targets.Select(t => t.Device).Distinct())
+        {
+            bool had = device.TryGetParameterValue(parameter, out object value);
+            // an indexed parameter keeps its values in one dictionary, which a SET changes in place
+            if (value is ConcurrentDictionary<object, object> dict)
+                value = new ConcurrentDictionary<object, object>(dict);
+            before.Add((device, had, value));
+        }
         foreach (var (device, data) in targets)
         {
             var answer = device.ProcessPackedRequest(inner(message, device.Subdevice, parameter, ERDM_Command.SET_COMMAND, data));
             if (answer?.ResponseType != ERDM_ResponseType.ACK)
+            {
+                foreach (var (touched, had, value) in before)
+                    touched.setParameterValue(parameter, had ? value : null);
                 return response(message, ERDM_NackReason.NR_ERROR_IN_PACKED_LIST_TRANSACTION);
+            }
         }
         return response(message);
     }

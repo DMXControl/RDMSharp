@@ -24,12 +24,13 @@ public class RDMRealTimeClock : AbstractRDMPayloadObject, IComparable
             throw new ArgumentOutOfRangeException($"{nameof(month)} shold be a value between 1 and 12 but is {month}");
         if (day < 1 || day > 31)
             throw new ArgumentOutOfRangeException($"{nameof(day)} shold be a value between 1 and 31 but is {day}");
-        if (hour > 23)
-            throw new ArgumentOutOfRangeException($"{nameof(hour)} shold be a value between 0 and 23 but is {hour}");
+        // E1.20-2025 Table 10-2: hour 24 is the end of the day, seconds 60 and 61 allow for leap seconds
+        if (hour > 24)
+            throw new ArgumentOutOfRangeException($"{nameof(hour)} shold be a value between 0 and 24 but is {hour}");
         if (minute > 59)
             throw new ArgumentOutOfRangeException($"{nameof(minute)} shold be a value between 0 and 59 but is {minute}");
-        if (second > 59)
-            throw new ArgumentOutOfRangeException($"{nameof(second)} shold be a value between 0 and 59 but is {second}");
+        if (second > 61)
+            throw new ArgumentOutOfRangeException($"{nameof(second)} shold be a value between 0 and 61 but is {second}");
 
         this.Year = year;
         this.Month = month;
@@ -38,7 +39,8 @@ public class RDMRealTimeClock : AbstractRDMPayloadObject, IComparable
         this.Minute = minute;
         this.Second = second;
 
-        this.Date = new DateTime(year, month, day, hour, minute, second);
+        // DateTime knows neither: a leap second is the last second of its minute, 24:mm is that time of the next day
+        this.Date = new DateTime(year, month, day, 0, minute, Math.Min(second, (byte)59)).AddHours(hour);
     }
     public RDMRealTimeClock(DateTime dateTime)
         : this((ushort)dateTime.Year,

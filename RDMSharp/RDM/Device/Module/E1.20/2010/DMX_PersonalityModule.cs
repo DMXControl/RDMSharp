@@ -348,6 +348,15 @@ public sealed class DMX_PersonalityModule : AbstractParameterIDModule
             }
         return base.handleRequest(message);
     }
+    /// <summary>SET FACTORY_DEFAULTS (E1.20 10.5.6): the personality the device was built with.</summary>
+    protected internal override void RestoreFactoryDefault()
+    {
+        if (ParentGeneratedDevice is null)
+            return;
+        if (_generatedPersonalities?.FirstOrDefault(p => p.ID == _initialPersonalityId) is IPersonality initial)
+            CurrentPersonality = initial;
+    }
+
     public async Task<bool> SetPersonality(byte personalityId)
     {
         if (ParentGeneratedDevice is not null)

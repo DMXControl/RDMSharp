@@ -92,6 +92,25 @@ public class TestPackedPidAndControllerFlagModules
         Assert.That(answer.NackReason, Is.EqualTo(ERDM_NackReason.NR_ERROR_IN_PACKED_LIST_TRANSACTION), "an entry fails: the whole list is refused (E1.20-2025 10.4.7)");
     }
 
+    /// <summary>
+    /// E1.20-2025 10.4.7: an entry the device refuses only when it is set (its own range) still leaves every entry undone, also the ones
+    /// set before it.
+    /// </summary>
+    [Test]
+    public void TestSetPackedSubRefusedLateIsTakenBack()
+    {
+        var subs = generated!.SubDevices.OfType<AbstractGeneratedRDMDevice>().ToDictionary(d => d.Subdevice.ID);
+        var set = new RDMPackedPidSub((ushort)ERDM_Parameter.DMX_START_ADDRESS, 0,
+            new RDMPackedPidSubEntry(2, new byte[] { 0x00, 0x0A }), new RDMPackedPidSubEntry(3, new byte[] { 0x02, 0x58 }));
+        var answer = request(ERDM_Command.SET_COMMAND, ERDM_Parameter.PACKED_PID_SUB, set.ToPayloadData());
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(answer.NackReason, Is.EqualTo(ERDM_NackReason.NR_ERROR_IN_PACKED_LIST_TRANSACTION), "600 is no start address");
+            Assert.That(subs[2].DeviceInfo.Dmx512StartAddress, Is.EqualTo(1), "the first entry is taken back");
+            Assert.That(subs[3].DeviceInfo.Dmx512StartAddress, Is.EqualTo(1));
+        }
+    }
+
     [Test]
     public void TestGetPackedIndex()
     {
