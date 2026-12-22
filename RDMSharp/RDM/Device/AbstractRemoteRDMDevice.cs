@@ -1400,6 +1400,19 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
         await base.OnResponseMessage(rdmMessage);
     }
 
+    /// <summary>The same value as <see cref="GetAllParameterValues"/> gives (the device model first, then the personality model, then the device), without merging all of them.</summary>
+    public sealed override bool TryGetParameterValue(ERDM_Parameter parameter, out object value)
+    {
+        if (this.DeviceModel is not null)
+        {
+            if (this.DeviceModel.ParameterValues.TryGetValue(parameter, out value))
+                return true;
+            if (this.PersonalityModel?.ParameterValues.TryGetValue(parameter, out value) == true)
+                return true;
+        }
+        return this.parameterValues.TryGetValue(parameter, out value);
+    }
+
     public sealed override IReadOnlyDictionary<ERDM_Parameter, object> GetAllParameterValues()
     {
 

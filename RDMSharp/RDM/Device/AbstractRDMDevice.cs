@@ -96,6 +96,13 @@ public abstract class AbstractRDMDevice : AbstractRDMCache, IRDMDevice
         return this.ParameterValues;
     }
 
+    /// <summary>
+    /// One value of <see cref="GetAllParameterValues"/> without building all of them (a table that shows the label of hundreds of
+    /// devices asks often).
+    /// </summary>
+    public virtual bool TryGetParameterValue(ERDM_Parameter parameter, out object value)
+        => GetAllParameterValues().TryGetValue(parameter, out value);
+
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1816:Dispose-Methoden müssen SuppressFinalize aufrufen", Justification = "<Ausstehend>")]
     public new void Dispose()
     {
