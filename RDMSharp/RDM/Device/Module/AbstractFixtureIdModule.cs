@@ -5,8 +5,8 @@ using System.Threading.Tasks;
 namespace RDMSharp.RDM.Device.Module;
 
 /// <summary>
-/// A fixture ID in a parameter of the manufacturer (one number, GET and SET). All of them have the same name, so a controller shows
-/// them together (<see cref="IFixtureIdModule"/>).
+/// A fixture ID in a parameter (one number, GET and SET). The parameters of the manufacturers all have the same name, so a controller
+/// shows them together (<see cref="IFixtureIdModule"/>); DEVICE_UNIT_NUMBER keeps its own name and is the fallback.
 /// </summary>
 public abstract class AbstractFixtureIdModule<T> : AbstractSimpleNumericParameterIDModule<T>, IFixtureIdModule
     where T : struct, IComparable, IConvertible, IFormattable
@@ -20,19 +20,29 @@ public abstract class AbstractFixtureIdModule<T> : AbstractSimpleNumericParamete
     public uint MinFixtureId { get; }
     public uint MaxFixtureId { get; }
     public uint? UnassignedFixtureId { get; }
-    public bool IsFallback => false;
+    public virtual bool IsFallback => false;
 
-    protected AbstractFixtureIdModule(T fixtureId, ERDM_Parameter parameter, T minimum, T maximum, T? unassigned = null) : base(
+    protected AbstractFixtureIdModule(T fixtureId, ERDM_Parameter parameter, T minimum, T maximum, T? unassigned = null)
+        : this(fixtureId, ModuleName, parameter, minimum, maximum, unassigned)
+    {
+    }
+    protected AbstractFixtureIdModule(AbstractRemoteRDMDevice remoteDevice, ERDM_Parameter parameter, T minimum, T maximum, T? unassigned = null)
+        : this(remoteDevice, ModuleName, parameter, minimum, maximum, unassigned)
+    {
+    }
+
+    /// <summary>A fixture ID under a name of its own (e.g. DEVICE_UNIT_NUMBER).</summary>
+    protected AbstractFixtureIdModule(T fixtureId, string name, ERDM_Parameter parameter, T minimum, T maximum, T? unassigned = null) : base(
         fixtureId,
-        ModuleName,
+        name,
         parameter,
         ERDM_CommandClass.GET | ERDM_CommandClass.SET)
     {
         (MinFixtureId, MaxFixtureId, UnassignedFixtureId) = limits(minimum, maximum, unassigned);
     }
-    protected AbstractFixtureIdModule(AbstractRemoteRDMDevice remoteDevice, ERDM_Parameter parameter, T minimum, T maximum, T? unassigned = null) : base(
+    protected AbstractFixtureIdModule(AbstractRemoteRDMDevice remoteDevice, string name, ERDM_Parameter parameter, T minimum, T maximum, T? unassigned = null) : base(
         remoteDevice,
-        ModuleName,
+        name,
         parameter,
         ERDM_CommandClass.GET | ERDM_CommandClass.SET)
     {

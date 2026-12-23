@@ -44,6 +44,9 @@ public class TestFixtureIdModule
         using (Assert.EnterMultipleScope())
         {
             Assert.That(module.IsFallback, Is.True);
+            Assert.That(module, Is.InstanceOf<AbstractFixtureIdModule<uint>>(), "a fixture ID parameter like the ones of the manufacturers");
+            Assert.That(module.Name, Is.EqualTo("DeviceUnitNumber"), "keeps its own name");
+            Assert.That(((AbstractParameterIDModule)module).DisplayName, Is.EqualTo("Device Unit Number"));
             Assert.That(module.UnassignedFixtureId, Is.Zero, "0 is un-set (E1.37-5 4.15)");
             Assert.That(module.MaxFixtureId, Is.EqualTo(uint.MaxValue));
         }
