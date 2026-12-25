@@ -1,6 +1,6 @@
 {
   "name": "REAL_TIME_CLOCK",
-  "displayName": "Real TIme Clock",
+  "displayName": "Real Time Clock",
   "manufacturer_id": 0,
   "pid": 1539,
   "version": 1,
@@ -63,7 +63,7 @@
       "ranges": [
         {
           "minimum": 0,
-          "maximum": 60
+          "maximum": 61
         }
       ]
     }

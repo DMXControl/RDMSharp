@@ -96,5 +96,36 @@ namespace RDMSharpTests.Metadata.JSON
             DataTree dataTree = new DataTree(compoundType.Name, 0, new DataTree[] { new DataTree(oneOf[0].ObjectType.Name, 0, (byte)33), new DataTree(null, 1, (sbyte)-22) });
             Assert.Throws(typeof(ArithmeticException), () => compoundType.ParsePayloadToData(dataTree));
         }
+
+        [Test]
+        public void TestVariableBytesFollowedByFixedField()
+        {
+            var oneOf = new OneOfTypes[2];
+            oneOf[0] = new OneOfTypes(new BytesType("data", null, null, null, "bytes", null, 0, 4));
+            oneOf[1] = new OneOfTypes(new IntegerType<ushort>("packet_crc", null, null, null, EIntegerType.UInt16, null, null, null, null, null, null));
+            var compoundType = new CompoundType("NAME", null, null, null, "compound", oneOf);
+
+            // variable bytes fit into maxLength: trailing uint16 is read from the last 2 bytes
+            byte[] data = new byte[] { 0x01, 0x02, 0x03, 0xAB, 0xCD };
+            var dataTree = compoundType.ParseDataToPayload(ref data);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(data, Has.Length.Zero);
+                Assert.That(dataTree.Children![0].Value, Is.EqualTo(new byte[] { 0x01, 0x02, 0x03 }));
+                Assert.That(dataTree.Children[0].Issues, Is.Null);
+                Assert.That(dataTree.Children[1].Value, Is.EqualTo((ushort)0xABCD));
+            }
+
+            // more bytes than maxLength: the rest is discarded with an issue, the trailing uint16 still comes from the last 2 bytes
+            data = new byte[] { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0xAB, 0xCD };
+            dataTree = compoundType.ParseDataToPayload(ref data);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(data, Has.Length.Zero);
+                Assert.That(dataTree.Children![0].Value, Is.EqualTo(new byte[] { 0x01, 0x02, 0x03, 0x04 }));
+                Assert.That(dataTree.Children[0].Issues, Is.Not.Null.And.Not.Empty);
+                Assert.That(dataTree.Children[1].Value, Is.EqualTo((ushort)0xABCD));
+            }
+        }
     }
 }

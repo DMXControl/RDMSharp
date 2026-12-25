@@ -2,53 +2,60 @@
 using RDMSharp.Metadata.JSON;
 using System.Collections.Generic;
 
-namespace RDMSharp
+namespace RDMSharp.PayloadObject;
+
+[DataTreeObject(ERDM_Parameter.BROKER_STATUS, Command.ECommandDublicate.GetResponse)]
+public class GetBrokerStatusResponse : AbstractRDMPayloadObject
 {
-    [DataTreeObject(ERDM_Parameter.BROKER_STATUS, Command.ECommandDublicate.GetRequest)]
-    public class GetBrokerStatusResponse : AbstractRDMPayloadObject
+    public GetBrokerStatusResponse(
+        bool setAllowed = default,
+        ERDM_BrokerStatus brokerStatus = default)
     {
-        [DataTreeObjectConstructor]
-        public GetBrokerStatusResponse(
-            [DataTreeObjectParameter("setAllowed")] bool setAllowed = default,
-            [DataTreeObjectParameter("brokerStatus")] ERDM_BrokerStatus brokerStatus = default)
-        {
-            this.SetAllowed = setAllowed;
-            this.BrokerStatus = brokerStatus;
-        }
-        [DataTreeObjectProperty("setAllowed", 0)]
-        public bool SetAllowed { get; private set; }
-        [DataTreeObjectProperty("brokerStatus", 1)]
-        public ERDM_BrokerStatus BrokerStatus { get; private set; }
-        public const int PDL = 0x02;
+        this.SetAllowed = setAllowed;
+        this.BrokerStatus = brokerStatus;
+    }
 
-        public override string ToString()
-        {
-            return $"SetAllowed: {SetAllowed} - BrokerStatus: {BrokerStatus}";
-        }
+    /// <summary>The parser gives the state as its number.</summary>
+    [DataTreeObjectConstructor]
+    public GetBrokerStatusResponse(
+        [DataTreeObjectParameter("set_allowed")] bool setAllowed,
+        [DataTreeObjectParameter("broker_state")] byte brokerStatus)
+        : this(setAllowed, (ERDM_BrokerStatus)brokerStatus)
+    {
+    }
+    [DataTreeObjectProperty("set_allowed", 0)]
+    public bool SetAllowed { get; private set; }
+    [DataTreeObjectProperty("broker_state", 1)]
+    public ERDM_BrokerStatus BrokerStatus { get; private set; }
+    public const int PDL = 0x02;
 
-        public static GetBrokerStatusResponse FromMessage(RDMMessage msg)
-        {
-            RDMMessageInvalidException.ThrowIfInvalidPDL(msg, ERDM_Command.GET_COMMAND_RESPONSE, ERDM_Parameter.BROKER_STATUS, PDL);
+    public override string ToString()
+    {
+        return $"SetAllowed: {SetAllowed} - BrokerStatus: {BrokerStatus}";
+    }
 
-            return FromPayloadData(msg.ParameterData);
-        }
-        public static GetBrokerStatusResponse FromPayloadData(byte[] data)
-        {
-            RDMMessageInvalidPDLException.ThrowIfInvalidPDL(data, PDL);
+    public static GetBrokerStatusResponse FromMessage(RDMMessage msg)
+    {
+        RDMMessageInvalidException.ThrowIfInvalidPDL(msg, ERDM_Command.GET_COMMAND_RESPONSE, ERDM_Parameter.BROKER_STATUS, PDL);
 
-            var i = new GetBrokerStatusResponse(
-                setAllowed: Tools.DataToBool(ref data),
-                brokerStatus: Tools.DataToEnum<ERDM_BrokerStatus>(ref data));
+        return FromPayloadData(msg.ParameterData);
+    }
+    public static GetBrokerStatusResponse FromPayloadData(byte[] data)
+    {
+        RDMMessageInvalidPDLException.ThrowIfInvalidPDL(data, PDL);
 
-            return i;
-        }
+        var i = new GetBrokerStatusResponse(
+            setAllowed: Tools.DataToBool(ref data),
+            brokerStatus: Tools.DataToEnum<ERDM_BrokerStatus>(ref data));
 
-        public override byte[] ToPayloadData()
-        {
-            List<byte> data = new List<byte>();
-            data.AddRange(Tools.ValueToData(this.SetAllowed));
-            data.AddRange(Tools.ValueToData(this.BrokerStatus));
-            return data.ToArray();
-        }
+        return i;
+    }
+
+    public override byte[] ToPayloadData()
+    {
+        List<byte> data = new List<byte>();
+        data.AddRange(Tools.ValueToData(this.SetAllowed));
+        data.AddRange(Tools.ValueToData(this.BrokerStatus));
+        return data.ToArray();
     }
 }

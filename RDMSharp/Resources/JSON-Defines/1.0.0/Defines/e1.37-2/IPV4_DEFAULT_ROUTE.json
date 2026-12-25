@@ -11,10 +11,17 @@
     {
       "name": "id",
       "type": "uint32",
+      "notes": "0 is NO_DEFAULT_ROUTE: no default route, or a gateway as default route whose interface is not known.",
       "ranges": [
         {
-          "minimum": 1,
+          "minimum": 0,
           "maximum": 4294967040
+        }
+      ],
+      "labels": [
+        {
+          "name": "NO_DEFAULT_ROUTE",
+          "value": 0
         }
       ]
     },

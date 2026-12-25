@@ -20,7 +20,7 @@
       "name": "universe",
       "type": "uint16",
       "ranges": [
-        { "minimum": 1, "maximum": 63999 },
+        { "minimum": 0, "maximum": 63999 },
         { "minimum": 65535, "maximum": 65535 }
       ],
       "labels": [

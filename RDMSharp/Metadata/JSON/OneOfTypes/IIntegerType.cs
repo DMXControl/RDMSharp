@@ -16,6 +16,7 @@
         object GetMaximum();
         object GetMinimum();
         object Increment(object number);
+        /// <summary>The next value in range after <paramref name="number"/>, over gaps between ranges; <c>null</c> when there is none.</summary>
         object IncrementJumpRange(object number);
     }
 }

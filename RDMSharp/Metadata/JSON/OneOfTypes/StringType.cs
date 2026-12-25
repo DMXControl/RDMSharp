@@ -4,11 +4,36 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 namespace RDMSharp.Metadata.JSON.OneOfTypes
 {
     public class StringType : CommonPropertiesForNamed
     {
+        private static readonly AsyncLocal<bool> unicode = new AsyncLocal<bool>();
+        /// <summary>
+        /// Within the scope a string restricted to ASCII is written and read as UTF-8: the controller set the Unicode flag and the device
+        /// understands it (E1.20-2025, CONTROLLER_FLAG_SUPPORT). It holds for the code that runs in it, also after an await.
+        /// </summary>
+        public static IDisposable UnicodeScope(bool on)
+        {
+            bool before = unicode.Value;
+            unicode.Value = on;
+            return new Scope(() => unicode.Value = before);
+        }
+        private sealed class Scope : IDisposable
+        {
+            private Action restore;
+            public Scope(Action restore) => this.restore = restore;
+            public void Dispose()
+            {
+                restore?.Invoke();
+                restore = null;
+            }
+        }
+        /// <summary>Written and read in ASCII: restricted to it, and not in a <see cref="UnicodeScope(bool)"/>.</summary>
+        private bool asciiOnly => RestrictToASCII == true && !unicode.Value;
+
         [JsonPropertyName("name")]
         [JsonPropertyOrder(1)]
         [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
@@ -116,6 +141,19 @@ namespace RDMSharp.Metadata.JSON.OneOfTypes
             return base.ToString();
         }
 
+        /// <summary>
+        /// A String with <see cref="MinBytes"/> == <see cref="MaxBytes"/> is a fixed size field (e.g. E1.33 Scope, 63 octets),
+        /// the String is terminated and padded with null characters up to the fixed size.
+        /// </summary>
+        private bool isFixedSize => MinBytes.HasValue && MaxBytes.HasValue && MinBytes.Value == MaxBytes.Value;
+
+        private Encoding getEncoder()
+        {
+            if (asciiOnly)
+                return Encoding.ASCII;
+            return Encoding.UTF8;
+        }
+
         public override PDL GetDataLength()
         {
             uint min = 0;
@@ -147,17 +185,26 @@ namespace RDMSharp.Metadata.JSON.OneOfTypes
                     throw new ArithmeticException($"The given String is larger then {nameof(MaxLength)}: {MaxLength}");
 
                 Encoding encoder = null;
-                if (RestrictToASCII == true)
+                if (asciiOnly)
+                {
                     encoder = Encoding.ASCII;
+                    @string = Tools.ToAscii(@string); // accents left out (ü → u) instead of '?'
+                }
                 else
                     encoder = Encoding.UTF8;
 
                 var data = encoder.GetBytes(@string);
 
-                if (MinBytes.HasValue && MinBytes.Value > data.Length)
-                    throw new ArithmeticException($"The given String encoded is smaller then {nameof(MinBytes)}: {MinBytes}");
                 if (MaxBytes.HasValue && MaxBytes.Value < data.Length)
                     throw new ArithmeticException($"The given String encoded is larger then {nameof(MaxBytes)}: {MaxBytes}");
+                if (isFixedSize && data.Length < MinBytes.Value)
+                {
+                    byte[] padded = new byte[MinBytes.Value];
+                    Array.Copy(data, padded, data.Length);
+                    data = padded;
+                }
+                if (MinBytes.HasValue && MinBytes.Value > data.Length)
+                    throw new ArithmeticException($"The given String encoded is smaller then {nameof(MinBytes)}: {MinBytes}");
 
                 return Tools.EncaseData(data);
             }
@@ -167,6 +214,9 @@ namespace RDMSharp.Metadata.JSON.OneOfTypes
 
         public override DataTree ParseDataToPayload(ref byte[] data)
         {
+            if (isFixedSize)
+                return parseFixedSizeDataToPayload(ref data);
+
             List<DataTreeIssue> issueList = new List<DataTreeIssue>();
             if (MaxBytes.HasValue && data.Length > MaxBytes.Value)
                 issueList.Add(new DataTreeIssue($"Data length exceeds {nameof(MaxBytes)}, the Data has {data.Length}, but {nameof(MaxBytes)} is {MaxBytes}"));
@@ -178,13 +228,24 @@ namespace RDMSharp.Metadata.JSON.OneOfTypes
             int charLength = 0;
             int byteLength = 0;
             int takenBytesCount = 0;
-            if (RestrictToASCII == true)
+            if (asciiOnly)
                 parse(Encoding.ASCII);
             else
                 parse(Encoding.UTF8);
 
             void parse(Encoding encoder)
             {
+                // a String with a fixed count of characters (minLength == maxLength) has no delimiter, only the bytes of these characters
+                // belong to it, also if it is terminated or padded with NUL, e.g. packed lists of 2 character codes (LANGUAGE_CAPABILITIES)
+                bool fixedCharCount = MinLength.HasValue && MaxLength.HasValue && MinLength.Value == MaxLength.Value;
+                if (fixedCharCount)
+                {
+                    string raw = encoder.GetString(dataBytes);
+                    int chars = (int)Math.Min(MaxLength.Value, (uint)raw.Length);
+                    int fieldBytes = Math.Min(encoder.GetByteCount(raw.Substring(0, chars)), dataBytes.Length);
+                    dataBytes = dataBytes.Take(fieldBytes).ToArray();
+                }
+
                 str = encoder.GetString(dataBytes);
                 takenBytesCount = dataBytes.Length;
 
@@ -215,7 +276,8 @@ namespace RDMSharp.Metadata.JSON.OneOfTypes
                     str = encoder.GetString(dataBytes);
                     takenBytesCount = dataBytes.Length;
                 }
-
+                if (fixedCharCount)
+                    takenBytesCount = dataBytes.Length;
             }
 
             if (MaxLength.HasValue && str.Length > MaxLength.Value)
@@ -224,6 +286,38 @@ namespace RDMSharp.Metadata.JSON.OneOfTypes
                 issueList.Add(new DataTreeIssue($"String length falls shorts of {nameof(MinLength)}, the Data has {str.Length}, but {nameof(MinLength)} is {MinLength}"));
 
             data = data.Skip(takenBytesCount).ToArray();
+            return new DataTree(this.Name, 0, str, issueList.Count != 0 ? issueList.ToArray() : null);
+        }
+
+        private DataTree parseFixedSizeDataToPayload(ref byte[] data)
+        {
+            List<DataTreeIssue> issueList = new List<DataTreeIssue>();
+            int fieldSize = (int)MaxBytes.Value;
+            if (data.Length < fieldSize)
+            {
+                issueList.Add(new DataTreeIssue($"Data length falls shorts of the fixed size, the Data has {data.Length}, but {nameof(MinBytes)} and {nameof(MaxBytes)} are {fieldSize}"));
+                fieldSize = data.Length;
+            }
+
+            byte[] fieldData = data.Take(fieldSize).ToArray();
+            data = data.Skip(fieldSize).ToArray();
+
+            int nullIndex = Array.IndexOf(fieldData, (byte)0);
+            byte[] stringData = fieldData;
+            if (nullIndex >= 0)
+            {
+                stringData = fieldData.Take(nullIndex).ToArray();
+                if (fieldData.Skip(nullIndex).Any(b => b != 0))
+                    issueList.Add(new DataTreeIssue("Trailing Characters after the Null-Delimiter, the Padding has to be null characters"));
+            }
+
+            string str = getEncoder().GetString(stringData);
+
+            if (MaxLength.HasValue && str.Length > MaxLength.Value)
+                issueList.Add(new DataTreeIssue($"String length exceeds {nameof(MaxLength)}, the Data has {str.Length}, but {nameof(MaxLength)} is {MaxLength}"));
+            if (MinLength.HasValue && str.Length < MinLength.Value)
+                issueList.Add(new DataTreeIssue($"String length falls shorts of {nameof(MinLength)}, the Data has {str.Length}, but {nameof(MinLength)} is {MinLength}"));
+
             return new DataTree(this.Name, 0, str, issueList.Count != 0 ? issueList.ToArray() : null);
         }
     }

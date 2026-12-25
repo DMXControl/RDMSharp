@@ -19,7 +19,8 @@ namespace RDMSharp.Metadata
                 if (manufacturerID == 0)
                     throw new ArgumentNullException($"{nameof(pid)} in range 0x8000 -0xFFFF requires {nameof(manufacturerID)} != 0");
             }
-            else if (pid != ERDM_Parameter.QUEUED_MESSAGE)
+            // a standard parameter is the same for every device, unless the manufacturer brings its own define for the model
+            else if (pid != ERDM_Parameter.QUEUED_MESSAGE && !MetadataFactory.HasModelDefineOfStandardParameter(pid, manufacturerID, deviceModelID))
             {
                 manufacturerID = 0;
                 deviceModelID = null;

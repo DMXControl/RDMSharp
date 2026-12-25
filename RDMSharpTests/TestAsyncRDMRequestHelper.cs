@@ -47,7 +47,8 @@ public class TestAsyncRDMRequestHelper
     [Test, DependsOnTest(nameof(TestSimpleBackAndForth)), CancelAfter(10000)]
     public async Task TestDelayedResponse()
     {
-        await testPackage(new UID(3, 56), new UID(55, 90), 1, SubDevice.Root, ERDM_Parameter.DMX_START_ADDRESS, ERDM_Command.GET_COMMAND, new byte[] { 0x00, 0x01 }, 8000);
+        // answered after the request was sent again twice (every 1.5 s), well before the timeout (10 s)
+        await testPackage(new UID(3, 56), new UID(55, 90), 1, SubDevice.Root, ERDM_Parameter.DMX_START_ADDRESS, ERDM_Command.GET_COMMAND, new byte[] { 0x00, 0x01 }, 3500);
     }
 
     [Test, DependsOnTest(nameof(TestDelayedResponse))]
@@ -116,11 +117,55 @@ public class TestAsyncRDMRequestHelper
         await Task.WhenAll(tasks);
     }
 
+    [Test, CancelAfter(5000)]
+    public async Task TestNoAnswerEndsTheRequestAsTimeout()
+    {
+        var request = new RDMMessage()
+        {
+            SourceUID = new UID(3, 56),
+            DestUID = new UID(55, 90),
+            TransactionCounter = 7,
+            SubDevice = SubDevice.Root,
+            Parameter = ERDM_Parameter.METADATA_JSON,
+            Command = ERDM_Command.GET_COMMAND
+        };
+        var task = asyncRDMRequestHelper!.RequestMessage(request, false);
+        await Task.Delay(50);
+
+        bool ended = asyncRDMRequestHelper.NoAnswer(request);
+        var result = await task;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ended, Is.True);
+            Assert.That(result.Timeout, Is.True);
+            Assert.That(result.Response, Is.Null);
+        }
+    }
+
+    [Test]
+    public void TestNoAnswerWithoutOpenRequestIsIgnored()
+    {
+        var request = new RDMMessage()
+        {
+            SourceUID = new UID(3, 56),
+            DestUID = new UID(55, 90),
+            TransactionCounter = 8,
+            SubDevice = SubDevice.Root,
+            Parameter = ERDM_Parameter.METADATA_JSON,
+            Command = ERDM_Command.GET_COMMAND
+        };
+        Assert.That(asyncRDMRequestHelper!.NoAnswer(request), Is.False);
+    }
+
     #region
     private async Task testPackage(UID sourceUID, UID destUID, byte transactionCounter, SubDevice subDevice, ERDM_Parameter parameter, ERDM_Command command, byte[] parameterData, int responseDelay = 100)
     {
-        Assert.That(sourceUID, Is.Not.EqualTo(destUID));
-        Assert.That(command.HasFlag(ERDM_Command.RESPONSE), Is.False);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(sourceUID, Is.Not.EqualTo(destUID));
+            Assert.That(command.HasFlag(ERDM_Command.RESPONSE), Is.False);
+        }
         await testPackage(
             new RDMMessage()
             {
@@ -156,22 +201,32 @@ public class TestAsyncRDMRequestHelper
     }
     private void validate(RDMMessage request, RequestResult result)
     {
-        string failMessage = $"Request: {request.ToString()} Response: {result.Response?.ToString()}";
+        string failMessage = $"Request: {request} Response: {result.Response?.ToString()}";
 
         if (request.Command == ERDM_Command.SET_COMMAND && request.SubDevice.IsBroadcast)
         {
-            Assert.That(result.Success, Is.True, failMessage);
-            Assert.That(result.Response, Is.Null, failMessage);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(result.Success, Is.True, failMessage);
+                Assert.That(result.Response, Is.Null, failMessage);
+            }
             return;
         }
 
-        Assert.That(result.Success, Is.True, failMessage);
-        Assert.That(result.Response, Is.Not.Null, failMessage);
-        Assert.That(result.Response.DestUID, Is.EqualTo(request.SourceUID), failMessage);
-        Assert.That(result.Response.SourceUID, Is.EqualTo(request.DestUID), failMessage);
-        Assert.That(result.Response.SubDevice, Is.EqualTo(request.SubDevice), failMessage);
-        Assert.That(result.Response.TransactionCounter, Is.EqualTo(request.TransactionCounter), failMessage);
-        Assert.That(result.Response.Command, Is.EqualTo(request.Command | ERDM_Command.RESPONSE), failMessage);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Success, Is.True, failMessage);
+            Assert.That(result.Response, Is.Not.Null, failMessage);
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Response.DestUID, Is.EqualTo(request.SourceUID), failMessage);
+            Assert.That(result.Response.SourceUID, Is.EqualTo(request.DestUID), failMessage);
+            Assert.That(result.Response.SubDevice, Is.EqualTo(request.SubDevice), failMessage);
+            Assert.That(result.Response.TransactionCounter, Is.EqualTo(request.TransactionCounter), failMessage);
+            Assert.That(result.Response.Command, Is.EqualTo(request.Command | ERDM_Command.RESPONSE), failMessage);
+        }
 
         if (request.Command == ERDM_Command.GET_COMMAND && request.Parameter != ERDM_Parameter.QUEUED_MESSAGE)
             Assert.That(result.Response.Parameter, Is.EqualTo(request.Parameter), failMessage);
