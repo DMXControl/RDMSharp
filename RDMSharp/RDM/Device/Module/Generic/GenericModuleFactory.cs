@@ -111,6 +111,13 @@ public static class GenericModuleFactory
     internal static bool TryCreate(AbstractRemoteRDMDevice device, ERDM_Parameter parameter, MetadataJSONObjectDefine define, out IGenericModule module)
     {
         module = null;
+        // a SET that can send only one value: a button, no choice with one entry and never a current value
+        // (a SET without data is an action too, CreateMissing adds those, also for manufacturer internal parameters)
+        if (define.SetRequest.HasValue && !define.SetRequest.Value.GetIsEmpty() && GenericActionModule.IsAction(define))
+        {
+            module = new GenericActionModule(device, define, parameter, false);
+            return true;
+        }
         bool get = define.GetRequest.HasValue;
         bool set = define.SetRequest.HasValue;
         if (!get && !set)

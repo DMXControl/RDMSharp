@@ -183,6 +183,30 @@ public class TestGenericModulesBehaviour
             Assert.That(module.SupportedCommandClass, Is.EqualTo(ERDM_CommandClass.SET));
             Assert.That(module.IsManufacturerInternal, Is.True);
             Assert.That(await module.PerformAsync(), Is.False, "without a device there is nothing to send to");
+            Assert.That(module.Value, Is.Null, "a SET without data sends no value");
+        }
+    }
+
+    [Test]
+    public void TestSetWithOnlyOneValueIsAnAction()
+    {
+        // e.g. an "unlink": SET only, the one number can only be 1 ("Perform Unlink")
+        var labeled = define(null, """[ { "name": "unlink", "type": "uint8", "ranges": [ { "minimum": 1, "maximum": 1 } ], "restrictToLabeled": true, "labels": [ { "name": "Perform Unlink", "value": 1 } ] } ]""");
+        var range = define(null, """[ { "name": "go", "type": "uint16", "ranges": [ { "minimum": 5, "maximum": 5 } ] } ]""");
+        var twoLabels = define(null, """[ { "name": "mode", "type": "uint8", "restrictToLabeled": true, "labels": [ { "name": "A", "value": 1 }, { "name": "B", "value": 2 } ] } ]""");
+        var withGet = define("""[ { "name": "unlink", "type": "uint8", "restrictToLabeled": true, "labels": [ { "name": "On", "value": 1 } ] } ]""", "\"get_response\"");
+        var unlink = create(labeled) as GenericActionModule;
+        var go = create(range) as GenericActionModule;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(unlink, Is.Not.Null, "one labeled value: a button, no choice with one entry");
+            Assert.That(unlink!.Value, Is.EqualTo((byte)1), "sent with the type of the field");
+            Assert.That(unlink.ValueName, Is.EqualTo("Perform Unlink"));
+            Assert.That(go, Is.Not.Null, "ranges that allow one value");
+            Assert.That(go!.Value, Is.EqualTo((ushort)5));
+            Assert.That(go.ValueName, Is.Null);
+            Assert.That(create(twoLabels), Is.Not.InstanceOf<GenericActionModule>(), "two values: a choice");
+            Assert.That(create(withGet), Is.Not.InstanceOf<GenericActionModule>(), "with GET it has a current value");
         }
     }
 
