@@ -24,6 +24,13 @@ public abstract class AbstractModulesExtension : IModulesExtension
         {
             moduleInstance = Activator.CreateInstance(moduleType, remoteDevice) as IParameterIDModule
                 ?? throw new InvalidOperationException($"Could not create instance of module type '{moduleType.FullName}'");
+            // a serial number from the UID of a device whose UID has none (another model, ...FFFF): no module, no empty place
+            if (moduleInstance is AbstractUidSerialNumberModule { SerialNumber: null } withoutSerial)
+            {
+                withoutSerial.Dispose();
+                moduleInstance = null;
+                return false;
+            }
             return true;
         }
         catch (Exception ex)
