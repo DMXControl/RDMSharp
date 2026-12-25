@@ -60,7 +60,27 @@ public static partial class MetadataFactory
     {
         repaired = null;
         note = null;
-        if (define is null || define.ManufacturerID != 0)
+        if (define is null)
+            return false;
+
+        // a text at the end with its 0 (or more 0s) after the longest text the define allows, e.g. DEVICE_LABEL with 32 characters
+        // and a 0 (33 bytes): the text is taken without the 0s
+        if (data is { Length: > 0 } && data[^1] == 0 && lastFieldIsString(define, commandType)
+            && ValidatePayload(define, commandType, data, out _) != EPayloadValidation.Valid)
+        {
+            int end = data.Length;
+            while (end > 0 && data[end - 1] == 0)
+                end--;
+            byte[] trimmed = data.Take(end).ToArray();
+            if (ValidatePayload(define, commandType, trimmed, out _) == EPayloadValidation.Valid)
+            {
+                repaired = trimmed;
+                note = $"{data.Length - end} zero bytes after the text dropped";
+                return true;
+            }
+        }
+
+        if (define.ManufacturerID != 0)
             return false;
 
         if (define.PID == (ushort)ERDM_Parameter.ENDPOINT_RESPONDERS
@@ -84,6 +104,15 @@ public static partial class MetadataFactory
             return true;
         }
         return false;
+    }
+
+    private static bool lastFieldIsString(MetadataJSONObjectDefine define, Command.ECommandDublicate commandType)
+    {
+        define.GetCommand(commandType, out Command? cmd);
+        if (cmd is not Command command)
+            return false;
+        OneOfTypes? last = command.SingleField ?? command.ListOfFields?.LastOrDefault();
+        return last.HasValue && resolve(last.Value) is StringType;
     }
 
     /// <summary>FileID, Capabilities, FileDescription (32) and FileSuffix (6) of an entry of FTC_FILELIST.</summary>

@@ -544,20 +544,27 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
         DataTreeBranch? rpl;
         if (deviceInfo == null)
         {
-            PeerToPeerProcess ptpProcess = new PeerToPeerProcess(ERDM_Command.GET_COMMAND, UID, Subdevice, new ParameterBag(ERDM_Parameter.DEVICE_INFO));
-            await runPeerToPeerProcess(ptpProcess);
-            rpl = ptpProcess.ResponsePayloadObject;
-            if (rpl.Value.ParsedObject is RDMDeviceInfo _deviceInfo)
+            // asked again until the device answers (it may still start up), each time a bit later, and not any more once it is disposed
+            int retryDelay = 1000;
+            while (true)
             {
-                this.deviceInfo = _deviceInfo;
-                updateParameterValuesDependeciePropertyBag(ERDM_Parameter.DEVICE_INFO, ptpProcess.ResponsePayloadObject);
-                updateParameterValuesDataTreeBranch(new ParameterDataCacheBag(ERDM_Parameter.DEVICE_INFO), ptpProcess.ResponsePayloadObject);
-                await getDeviceModelAndCollectAllParameters();
-            }
-            else
-            {
-                await Task.Delay(1000);
-                await requestDeviceInfo();
+                if (IsDisposed || IsDisposing)
+                    return;
+                PeerToPeerProcess ptpProcess = new PeerToPeerProcess(ERDM_Command.GET_COMMAND, UID, Subdevice, new ParameterBag(ERDM_Parameter.DEVICE_INFO));
+                await runPeerToPeerProcess(ptpProcess);
+                if (IsDisposed || IsDisposing)
+                    return;
+                rpl = ptpProcess.ResponsePayloadObject;
+                if (rpl?.ParsedObject is RDMDeviceInfo _deviceInfo)
+                {
+                    this.deviceInfo = _deviceInfo;
+                    updateParameterValuesDependeciePropertyBag(ERDM_Parameter.DEVICE_INFO, ptpProcess.ResponsePayloadObject);
+                    updateParameterValuesDataTreeBranch(new ParameterDataCacheBag(ERDM_Parameter.DEVICE_INFO), ptpProcess.ResponsePayloadObject);
+                    await getDeviceModelAndCollectAllParameters();
+                    break;
+                }
+                await Task.Delay(retryDelay);
+                retryDelay = Math.Min(retryDelay * 2, 30000);
             }
         }
         else

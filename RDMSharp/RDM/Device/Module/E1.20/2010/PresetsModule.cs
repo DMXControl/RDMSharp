@@ -36,16 +36,25 @@ public class PresetsModule : AbstractParameterIDModule
                 return;
 
             // compare with the stored value of the device, the field is outdated after a SET by RDM
-            if (initialized)
+            if (initialized || ParentRemoteDevice is not null)
                 if (Object.Equals(CurrentPlayback, value))
                     return;
+
+            if (ParentRemoteDevice is not null)
+            {
+                // the value of a remote device changes when it confirms the SET; a rejected SET lets a view show the old one again
+                var playback = value;
+                RunSafe(async () =>
+                {
+                    if (!await SetCurrentPreset(playback))
+                        OnPropertyChanged(nameof(CurrentPlayback));
+                });
+                return;
+            }
 
             currentPlayBack = value;
             initialized = true;
             ParentGeneratedDevice?.setParameterValue(ERDM_Parameter.PRESET_PLAYBACK, value);
-
-            if (ParentRemoteDevice is not null)
-                _ = SetCurrentPreset(value);
         }
     }
 
@@ -104,6 +113,14 @@ public class PresetsModule : AbstractParameterIDModule
                 gPreset.PropertyChanged += GeneratedPreset_PropertyChanged;
         }
         ParentGeneratedDevice?.setParameterValue(ERDM_Parameter.PRESET_PLAYBACK, _initialValue);
+    }
+
+    protected override void OnDispose()
+    {
+        if (_generatedPresets is not null)
+            foreach (var gPreset in _generatedPresets)
+                gPreset.PropertyChanged -= GeneratedPreset_PropertyChanged;
+        base.OnDispose();
     }
 
     private static GetPresetStatus createPresetStatus(GeneratedPreset preset)

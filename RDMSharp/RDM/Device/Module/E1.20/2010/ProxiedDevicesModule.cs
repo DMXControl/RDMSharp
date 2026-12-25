@@ -171,46 +171,57 @@ public sealed class ProxiedDevicesModule : AbstractParameterIDModule
         return new List<UID>();
     }
 
+    private readonly object devicesLock = new();
     public void AddProxiedDevices(params UID[] deviceUIDs)
     {
         if (ParentGeneratedDevice is null)
             return;
-        var devicesList = currentDevices();
         bool changed = false;
-        foreach (var deviceUID in deviceUIDs)
+        // read, changed and written as one step: two discoveries at the same time must not lose a device of the other
+        lock (devicesLock)
         {
-            if (!devicesList.Contains(deviceUID))
+            var devicesList = currentDevices();
+            foreach (var deviceUID in deviceUIDs)
             {
-                devicesList.Add(deviceUID);
-                changed = true;
+                if (!devicesList.Contains(deviceUID))
+                {
+                    devicesList.Add(deviceUID);
+                    changed = true;
+                }
+            }
+            if (changed)
+            {
+                this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.PROXIED_DEVICES, new RDMProxiedDevices(devicesList.ToArray()));
+                this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.PROXIED_DEVICES_COUNT, new RDMProxiedDeviceCount((ushort)devicesList.Count, true));
             }
         }
         if (changed)
-        {
-            this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.PROXIED_DEVICES, new RDMProxiedDevices(devicesList.ToArray()));
-            this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.PROXIED_DEVICES_COUNT, new RDMProxiedDeviceCount((ushort)devicesList.Count, true));
             OnPropertyChanged(nameof(DeviceUIDs));
-        }
     }
     public void RemoveProxiedDevices(params UID[] deviceUIDs)
     {
         if (ParentGeneratedDevice is null)
             return;
-        var devicesList = currentDevices();
         bool changed = false;
-        foreach (var deviceUID in deviceUIDs)
+        // read, changed and written as one step: two discoveries at the same time must not lose a device of the other
+        lock (devicesLock)
         {
-            if (devicesList.Contains(deviceUID))
+            var devicesList = currentDevices();
+            foreach (var deviceUID in deviceUIDs)
             {
-                devicesList.Remove(deviceUID);
-                changed = true;
+                if (devicesList.Contains(deviceUID))
+                {
+                    devicesList.Remove(deviceUID);
+                    changed = true;
+                }
+            }
+            if (changed)
+            {
+                this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.PROXIED_DEVICES, new RDMProxiedDevices(devicesList.ToArray()));
+                this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.PROXIED_DEVICES_COUNT, new RDMProxiedDeviceCount((ushort)devicesList.Count, true));
             }
         }
         if (changed)
-        {
-            this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.PROXIED_DEVICES, new RDMProxiedDevices(devicesList.ToArray()));
-            this.ParentGeneratedDevice.setParameterValue(ERDM_Parameter.PROXIED_DEVICES_COUNT, new RDMProxiedDeviceCount((ushort)devicesList.Count, true));
             OnPropertyChanged(nameof(DeviceUIDs));
-        }
     }
 }

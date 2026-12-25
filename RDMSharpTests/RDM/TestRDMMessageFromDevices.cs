@@ -61,4 +61,20 @@ public class TestRDMMessageFromDevices
         Assert.That(parsed.ToString(), Is.EqualTo(new org.dmxc.wkdt.Network.MACAddress("02:00:00:3A:00:2E").ToString()));
         Assert.That(data, Is.Empty);
     }
+
+    /// <summary>The MAC address text takes its 18 bytes, the field after it keeps its bytes; written it is 18 bytes again.</summary>
+    [Test]
+    public void MacAddressTextBeforeAnotherField()
+    {
+        var parser = new MACAddressBytesStringParser();
+        byte[] data = System.Text.Encoding.ASCII.GetBytes("02:00:00:3A:00:2E\0").Concat(new byte[] { 0x12, 0x34 }).ToArray();
+
+        var parsed = parser.ParseToObject(ref data);
+
+        Assert.That(data, Is.EqualTo(new byte[] { 0x12, 0x34 }));
+        byte[] written = parser.ParseToData(parsed);
+        Assert.That(written, Has.Length.EqualTo(18));
+        byte[] again = written;
+        Assert.That(parser.ParseToObject(ref again).ToString(), Is.EqualTo(parsed.ToString()));
+    }
 }

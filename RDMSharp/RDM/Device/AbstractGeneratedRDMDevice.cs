@@ -76,13 +76,13 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
     {
         get
         {
-            return dmxPersonalityModule.CurrentPersonality.ID;
+            return dmxPersonalityModule?.CurrentPersonality?.ID;
         }
         set
         {
-            if (dmxPersonalityModule is null)
+            if (dmxPersonalityModule is null || value is null)
                 return;
-            if (dmxPersonalityModule.CurrentPersonality.ID == value)
+            if (dmxPersonalityModule.CurrentPersonality?.ID == value)
                 return;
 
             Task.Run(async () =>
@@ -760,7 +760,7 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
                     else goto FAIL;
                 }
                 else
-                    removeParameterFromParameterUpdateBag(parameter);
+                    removeParameterFromParameterUpdateBag(parameter, requestValue);
 
                 parameterValues.TryGetValue(parameter, out object responseValue);
 
@@ -1064,15 +1064,20 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
             cache.Value.ParameterUpdatedBag.Enqueue(new ParameterUpdatedBag(parameter, index));
         }
     }
+    /// <summary>
+    /// Removes the queued updates a direct GET already answered: the ones of <paramref name="parameter"/> without an index,
+    /// and of an indexed parameter the one of <paramref name="index"/> (the index is boxed: compared by value).
+    /// </summary>
     private void removeParameterFromParameterUpdateBag(ERDM_Parameter parameter, object index = null)
     {
+        bool answered(ParameterUpdatedBag p) => p.Parameter == parameter && (p.Index is null || Equals(p.Index, index));
         foreach (var cache in controllerCommunicationCache)
         {
-            if (cache.Value.ParameterUpdatedBag.Any(p => p.Parameter == parameter && p.Index == index))
+            if (cache.Value.ParameterUpdatedBag.Any(answered))
             {
                 var tempQueue = new ConcurrentQueue<ParameterUpdatedBag>();
                 while (cache.Value.ParameterUpdatedBag.TryDequeue(out var item))
-                    if (!(item.Parameter.Equals(parameter) && Equals(item.Index, index)))
+                    if (!answered(item))
                         tempQueue.Enqueue(item);
 
 

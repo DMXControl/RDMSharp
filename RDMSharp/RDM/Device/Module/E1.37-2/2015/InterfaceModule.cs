@@ -128,6 +128,11 @@ public sealed class InterfaceModule : AbstractParameterIDModule
         dhcpModeDict = cachedDictionary(ERDM_Parameter.IPV4_DHCP_MODE, dhcpModeDict);
         zeroConfModeDict = cachedDictionary(ERDM_Parameter.IPV4_ZEROCONF_MODE, zeroConfModeDict);
 
+        // an interface the device does not list any more (another configuration, new firmware) is gone
+        var listed = interfaceDescriptors.Select(d => d.InterfaceId).ToHashSet();
+        foreach (uint gone in _interfaces.Keys.Where(id => !listed.Contains(id)).ToArray())
+            _interfaces.TryRemove(gone, out _);
+
         foreach (InterfaceDescriptor interfaceDescriptor in interfaceDescriptors)
         {
             uint interfaceId = interfaceDescriptor.InterfaceId;
@@ -214,9 +219,9 @@ public sealed class InterfaceModule : AbstractParameterIDModule
         switch (parameter)
         {
             case ERDM_Parameter.LIST_INTERFACES:
-                OnPropertyChanged(nameof(Interfaces));
                 if (ParentRemoteDevice is not null)
                     fillFromRemoteCache();
+                OnPropertyChanged(nameof(Interfaces));
                 break;
         }
 

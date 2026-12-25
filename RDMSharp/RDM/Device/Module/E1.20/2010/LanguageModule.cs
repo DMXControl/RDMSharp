@@ -70,16 +70,24 @@ public sealed class LanguageModule : AbstractParameterIDModule
                 language = findGeneratedLanguage(value) ?? throw new ArgumentOutOfRangeException(nameof(value), $"The Language {value} is not supported, supported are: {string.Join(", ", _generatedLanguages)}");
 
             // compare with the stored value of the device, the field is outdated after a SET by RDM
-            if (initialized)
+            if (initialized || ParentRemoteDevice is not null)
                 if (string.Equals(CurrentLanguage, language))
                     return;
+
+            if (ParentRemoteDevice is not null)
+            {
+                // the value of a remote device changes when it confirms the SET; a rejected SET lets a view show the old one again
+                RunSafe(async () =>
+                {
+                    if (!await SetLanguage(language))
+                        OnPropertyChanged(nameof(CurrentLanguage));
+                });
+                return;
+            }
 
             currentLanguage = language;
             initialized = true;
             ParentGeneratedDevice?.setParameterValue(ERDM_Parameter.LANGUAGE, language);
-
-            if (ParentRemoteDevice is not null)
-                _ = SetLanguage(language);
         }
     }
 

@@ -144,6 +144,9 @@ public class AsyncRDMRequestHelper : IDisposable
 
     public async Task<RequestResult> RequestMessage(RDMMessage request, bool setTransactionCounter = true)
     {
+        // the entry of the request leaves the buffer on every way out (also a timeout): a stale entry would take
+        // the response of a later request with the same key (the transaction counter repeats after 256 requests)
+        int? bufferKey = null;
         try
         {
             if (setTransactionCounter)
@@ -160,6 +163,7 @@ public class AsyncRDMRequestHelper : IDisposable
                 key += random.Next();
                 buffer.TryAdd(key, new AsyncBufferBag(key, request));
             }
+            bufferKey = key;
             RDMMessage response = null;
             Logger?.LogTrace($"Send Request: {request?.ToString()}");
             await _sendMethode.Invoke(request);
@@ -232,6 +236,11 @@ public class AsyncRDMRequestHelper : IDisposable
         catch (Exception ex)
         {
             Logger?.LogError(ex);
+        }
+        finally
+        {
+            if (bufferKey is int k)
+                buffer.TryRemove(k, out _);
         }
         return new RequestResult(request);
     }

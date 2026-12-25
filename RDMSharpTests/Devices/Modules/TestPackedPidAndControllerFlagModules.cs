@@ -130,6 +130,15 @@ public class TestPackedPidAndControllerFlagModules
         Assert.That(answer.NackReason, Is.EqualTo(ERDM_NackReason.NR_PACKING_NOT_SUPPORTED), "no index (E1.20-2025 10.4.8)");
     }
 
+    /// <summary>A sensor number is one byte: item 256 is no sensor (not sensor 0 again).</summary>
+    [Test]
+    public void TestGetPackedIndexWiderThanTheIndexField()
+    {
+        var answer = request(ERDM_Command.GET_COMMAND, ERDM_Parameter.PACKED_PID_INDEX,
+            new GetPackedPidIndexRequest((ushort)ERDM_Parameter.SENSOR_DEFINITION, 256, 1).ToPayloadData());
+        Assert.That(answer.NackReason, Is.EqualTo(ERDM_NackReason.DATA_OUT_OF_RANGE));
+    }
+
     [Test]
     public void TestGetControllerFlagsAndSubscribedSensors()
     {

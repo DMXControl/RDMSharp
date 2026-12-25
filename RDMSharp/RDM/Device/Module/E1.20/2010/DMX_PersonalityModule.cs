@@ -259,6 +259,9 @@ public sealed class DMX_PersonalityModule : AbstractParameterIDModule
                                     return;
                                 if (!pm.IsInitialized)
                                     await pm.Initialize();
+                                // a later change may have come while the model was read: the older personality must not replace it
+                                if (DmxPersonality?.CurrentPersonality != personality.CurrentPersonality)
+                                    return;
                                 CurrentPersonality = pm.Personality;
                             }
                             catch (Exception ex)

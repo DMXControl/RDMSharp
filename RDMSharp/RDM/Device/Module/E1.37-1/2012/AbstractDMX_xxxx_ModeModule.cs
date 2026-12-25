@@ -42,16 +42,24 @@ public abstract class AbstractDMX_xxxx_ModeModule : AbstractParameterIDModule
                 return;
 
             // compare with the stored value of the device, the field is outdated after a SET by RDM
-            if (initialized)
+            if (initialized || ParentRemoteDevice is not null)
                 if (Object.Equals(Mode, value))
                     return;
+
+            if (ParentRemoteDevice is not null)
+            {
+                // the value of a remote device changes when it confirms the SET; a rejected SET lets a view show the old one again
+                RunSafe(async () =>
+                {
+                    if (!await SetMode(value))
+                        OnPropertyChanged(nameof(Mode));
+                });
+                return;
+            }
 
             _mode = value;
             initialized = true;
             ParentGeneratedDevice?.setParameterValue(_moduleParameter, value);
-
-            if (ParentRemoteDevice is not null)
-                _ = SetMode(value);
         }
     }
 

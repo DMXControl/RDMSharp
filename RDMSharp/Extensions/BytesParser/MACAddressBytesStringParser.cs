@@ -1,6 +1,5 @@
 ﻿using RDMSharp.RDM;
 using System;
-using System.Linq;
 
 namespace RDMSharp.Extensions.BytesParser;
 
@@ -17,10 +16,9 @@ public class MACAddressBytesStringParser : IBytesParser
         if (data.Length < _bytesLength)
             throw new ArgumentException("Data length is less than required for MAC-Address parsing.", nameof(data));
 
-        // a device ends the text with a 0 (e.g. "02:00:00:3A:00:2E\0", 18 bytes)
+        // a device ends the text with a 0 (e.g. "02:00:00:3A:00:2E\0", 18 bytes); DataToString takes the 18 bytes from data
         var macString = Tools.DataToString(ref data, _bytesLength).TrimEnd('\0', ' ');
         MACAddress macAddress = new MACAddress(macString);
-        data = data.Skip(_bytesLength).ToArray();
 
         return macAddress;
     }
@@ -28,7 +26,13 @@ public class MACAddressBytesStringParser : IBytesParser
     public byte[] ParseToData(object obj)
     {
         if (obj is MACAddress macAddress)
-            return Tools.ValueToData(macAddress.ToString());
+        {
+            // 17 characters and the 0 at the end: the 18 bytes of the PDL
+            var text = Tools.ValueToData(macAddress.ToString());
+            var data = new byte[_bytesLength];
+            Array.Copy(text, data, Math.Min(text.Length, _bytesLength - 1));
+            return data;
+        }
         throw new ArgumentException($"Object is not of type {nameof(MACAddress)}", nameof(obj));
     }
 }

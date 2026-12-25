@@ -104,6 +104,11 @@ public abstract class AbstractFileTransferModule : AbstractParameterIDModule
     public const uint MaxDelayTime = 0x00400000;
     public const byte MaxUploadBlockSize = 224;
     public const byte MaxDownloadBlockSize = 223;
+    /// <summary>
+    /// The largest upload a generated device takes for a file without a <see cref="FtcFile.MaximumSize"/>: the file is held in memory,
+    /// a SET:FTC_INITIATE with any size must not take the memory of the host.
+    /// </summary>
+    public const uint DefaultMaximumUploadSize = 64 * 1024 * 1024;
     public static readonly TimeSpan FailsafeTime = TimeSpan.FromMinutes(10);
 
     /// <summary>The parameters the module uses.</summary>
@@ -386,8 +391,9 @@ public abstract class AbstractFileTransferModule : AbstractParameterIDModule
             return respond(message, initiateResponse(ERDM_FtcResponseStatus.INITOK_DL, 0, request.SessionId, file.FileId, file, true, (uint)file.Content.Length, 0));
         }
 
-        if (request.FileSize == 0 || (file.MaximumSize != 0 && request.FileSize > file.MaximumSize))
-            return respond(message, refuse(ERDM_FtcResponseStatus.FILESIZE_ERROR, file.MaximumSize, file));
+        uint maximumSize = file.MaximumSize != 0 ? file.MaximumSize : DefaultMaximumUploadSize;
+        if (request.FileSize == 0 || request.FileSize > maximumSize)
+            return respond(message, refuse(ERDM_FtcResponseStatus.FILESIZE_ERROR, maximumSize, file));
         if (file.IsCompatible is not null && !file.IsCompatible(request.FileData, request.FileSize))
             return respond(message, refuse(ERDM_FtcResponseStatus.FILE_NOT_COMPATIBLE, 0, file));
         newSession.State = ESessionState.Uploading;

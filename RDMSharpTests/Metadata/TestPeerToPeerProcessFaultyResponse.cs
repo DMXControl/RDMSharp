@@ -230,4 +230,28 @@ public class TestPeerToPeerProcessFaultyResponse
             Assert.That(process.ResponsePayloadObject.IsUnset, Is.True);
         }
     }
+    /// <summary>A label of 32 characters and its 0 at the end (33 bytes): the text is taken without the 0.</summary>
+    [Test, MaxTime(10000)]
+    public async Task TestLabelOfMaximumLengthWithItsZero()
+    {
+        string label = new string('A', 32);
+        byte[] data = System.Text.Encoding.ASCII.GetBytes(label).Concat(new byte[] { 0x00 }).ToArray();
+        var process = await runGet(ERDM_Parameter.DEVICE_LABEL, (ERDM_ResponseType.ACK, data));
+        Assert.That(process.ResponsePayloadObject.ParsedObject, Is.EqualTo(label));
+    }
+
+    [Test]
+    public void TestZerosAfterTheTextAreRepairedOnlyForATextAtTheEnd()
+    {
+        var label = MetadataFactory.GetDefine(new ParameterBag(ERDM_Parameter.DEVICE_LABEL));
+        var startAddress = MetadataFactory.GetDefine(new ParameterBag(ERDM_Parameter.DMX_START_ADDRESS));
+        byte[] tooLong = System.Text.Encoding.ASCII.GetBytes(new string('B', 32)).Concat(new byte[] { 0x00, 0x00 }).ToArray();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(MetadataFactory.TryRepairPayload(label, RDMSharp.Metadata.JSON.Command.ECommandDublicate.GetResponse, Array.Empty<byte>(), tooLong, out var repaired, out _), Is.True);
+            Assert.That(repaired, Has.Length.EqualTo(32));
+            // a number is not cut: 0x00 0x01 0x00 stays a faulty answer
+            Assert.That(MetadataFactory.TryRepairPayload(startAddress, RDMSharp.Metadata.JSON.Command.ECommandDublicate.GetResponse, Array.Empty<byte>(), new byte[] { 0x00, 0x01, 0x00 }, out _, out _), Is.False);
+        }
+    }
 }

@@ -777,7 +777,10 @@ public sealed class EndpointsModule : AbstractParameterIDModule
 
         IEnumerable<Endpoint> targets;
         if (endpointId == BROADCAST_ENDPOINT)
-            targets = _endpoints.Values;
+            // E1.37-7 6.8 and 6.9: to all endpoints the discovery is changed only on the ones not in Input Mode
+            targets = parameter is ERDM_Parameter.DISCOVERY_STATE or ERDM_Parameter.BACKGROUND_DISCOVERY
+                ? _endpoints.Values.Where(ep => ep.Mode != ERDM_EndpointMode.INPUT)
+                : _endpoints.Values;
         else if (_endpoints.TryGetValue(endpointId, out Endpoint endpoint))
             targets = new[] { endpoint };
         else

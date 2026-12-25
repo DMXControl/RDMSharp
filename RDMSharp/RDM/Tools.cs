@@ -178,7 +178,36 @@ public static class Tools
         var assemblys = AppDomain.CurrentDomain.GetAssemblies();
         List<Type> types = new List<Type>();
         foreach (var assembly in assemblys)
-            types.AddRange(assembly.GetTypes().Where(t => (t.IsClass || t.IsEnum) && t.GetCustomAttributes<TAttribute>().Any(a => a is TAttribute)));
+        {
+            if (assembly.IsDynamic)
+                continue;
+            Type[] assemblyTypes;
+            try
+            {
+                assemblyTypes = assembly.GetTypes();
+            }
+            catch (ReflectionTypeLoadException e)
+            {
+                // one type with a missing dependency must not hide the other types (the result is kept for the whole process)
+                assemblyTypes = e.Types.Where(t => t is not null).ToArray();
+            }
+            catch
+            {
+                continue;
+            }
+            foreach (var t in assemblyTypes)
+            {
+                try
+                {
+                    if ((t.IsClass || t.IsEnum) && t.GetCustomAttributes<TAttribute>().Any())
+                        types.Add(t);
+                }
+                catch
+                {
+                    // an attribute that can not be loaded: not one of ours
+                }
+            }
+        }
         return types;
     }
 

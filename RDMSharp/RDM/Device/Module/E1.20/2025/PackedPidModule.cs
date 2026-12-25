@@ -193,7 +193,11 @@ public sealed class PackedPidModule : AbstractParameterIDModule
         var entries = new List<byte[]>();
         int size = 5;
         bool all = request.ItemCount == GetPackedPidIndexRequest.ALL_DATA;
-        int last = all ? ushort.MaxValue : Math.Min(ushort.MaxValue, request.FirstItem + request.ItemCount - 1);
+        // an index wider than the index field of the parameter (e.g. 256 for a sensor number) is no index of it
+        int maximumIndex = indexMaximum(parameter);
+        if (request.FirstItem > maximumIndex)
+            return response(message, ERDM_NackReason.DATA_OUT_OF_RANGE);
+        int last = all ? maximumIndex : Math.Min(maximumIndex, request.FirstItem + request.ItemCount - 1);
         for (int item = request.FirstItem; item <= last && entries.Count < byte.MaxValue; item++)
         {
             var answer = ParentGeneratedDevice.ProcessPackedRequest(inner(message, ParentGeneratedDevice.Subdevice, parameter, ERDM_Command.GET_COMMAND, indexData(parameter, (ushort)item)));
@@ -331,6 +335,18 @@ public sealed class PackedPidModule : AbstractParameterIDModule
         bool index = SupportedParameters.Contains(ERDM_Parameter.PACKED_PID_INDEX) && indexType(device, parameter) is not null;
         return (sub && get, sub && set, index && get, index && set);
     }
+
+    /// <summary>The largest index the index field of <paramref name="parameter"/> can hold.</summary>
+    private int indexMaximum(ERDM_Parameter parameter)
+        => indexType(parameter) is IIntegerType type
+            ? type.Type switch
+            {
+                EIntegerType.UInt8 => byte.MaxValue,
+                EIntegerType.Int8 => sbyte.MaxValue,
+                EIntegerType.Int16 => short.MaxValue,
+                _ => ushort.MaxValue,
+            }
+            : ushort.MaxValue;
 
     /// <summary>The request data of a GET of <paramref name="parameter"/> for <paramref name="index"/>: as wide as its index, none if it has none.</summary>
     private byte[] indexData(ERDM_Parameter parameter, ushort index)

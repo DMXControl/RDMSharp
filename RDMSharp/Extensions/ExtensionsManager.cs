@@ -5,6 +5,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 
 namespace RDMSharp.Extensions;
 
@@ -21,10 +22,10 @@ internal class ExtensionsManager
     private bool modulesExtensionsLoaded;
 
     /// <summary>
-    /// Loads the extensions once, if none were registered before. Other threads wait until the loading is complete,
-    /// so they never see a partly filled dictionary.
+    /// Loads the extensions of the loaded assemblies once, also if some were registered by hand before (they keep their key).
+    /// Other threads wait until the loading is complete, so they never see a partly filled dictionary.
     /// </summary>
-    private void ensureLoaded(ref bool loaded, Func<bool> isEmpty, Action load)
+    private void ensureLoaded(ref bool loaded, Action load)
     {
         if (System.Threading.Volatile.Read(ref loaded))
             return;
@@ -32,8 +33,7 @@ internal class ExtensionsManager
         {
             if (loaded)
                 return;
-            if (isEmpty())
-                load();
+            load();
             System.Threading.Volatile.Write(ref loaded, true);
         }
     }
@@ -45,27 +45,66 @@ internal class ExtensionsManager
     private ExtensionsManager()
     {
         Logger = Logging.CreateLogger<ExtensionsManager>();
+        // an assembly loaded later (e.g. a manufacturer extension not used before the first device) is scanned when it comes
+        AppDomain.CurrentDomain.AssemblyLoad += (_, args) => loadFromLaterAssembly(args.LoadedAssembly);
     }
 
-    private void LoadBytesParsersFromAssemblies()
+    private void loadFromLaterAssembly(Assembly assembly)
     {
-        var assemblies = AppDomain.CurrentDomain.GetAssemblies();
-        foreach (var assembly in assemblies)
+        if (System.Threading.Volatile.Read(ref bytesParsersLoaded))
+            loadFrom<IBytesParser>(assembly, RegisterBytesParser);
+        if (System.Threading.Volatile.Read(ref supportedParametersExtensionsLoaded))
+            loadFrom<ISupportedParametersExtension>(assembly, RegisterSupportedParametersExtension);
+        if (System.Threading.Volatile.Read(ref modulesExtensionsLoaded))
+            loadFrom<IModulesExtension>(assembly, RegisterModulesExtension);
+    }
+
+    private void loadFromAssemblies<T>(Action<T> register) where T : class
+    {
+        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            loadFrom(assembly, register);
+    }
+
+    /// <summary>
+    /// Registers an instance of every <typeparamref name="T"/> of <paramref name="assembly"/>. A type that can't be loaded
+    /// or created is skipped, the others of the assembly are still registered.
+    /// </summary>
+    private void loadFrom<T>(Assembly assembly, Action<T> register) where T : class
+    {
+        if (assembly.IsDynamic)
+            return;
+        Type[] types;
+        try
         {
+            types = assembly.GetTypes();
+        }
+        catch (ReflectionTypeLoadException e)
+        {
+            types = e.Types.Where(t => t is not null).ToArray();
+        }
+        catch
+        {
+            return; // an assembly that can't be read has no extensions for us
+        }
+
+        foreach (var type in types)
+        {
+            if (!typeof(T).IsAssignableFrom(type) || type.IsInterface || type.IsAbstract || type.ContainsGenericParameters)
+                continue;
             try
             {
-                var types = assembly.GetTypes();
-                foreach (var type in types)
-                    if (typeof(IBytesParser).IsAssignableFrom(type) && !type.IsInterface && !type.IsAbstract)
-                        if (Activator.CreateInstance(type) is IBytesParser parser)
-                            RegisterBytesParser(parser);
+                if (Activator.CreateInstance(type) is T extension)
+                    register(extension);
             }
-            catch
+            catch (Exception e)
             {
-                // Ignore assemblies that can't be loaded
+                Logger?.LogError(e, $"The extension {type.FullName} could not be created");
             }
         }
     }
+
+    private void LoadBytesParsersFromAssemblies()
+        => loadFromAssemblies<IBytesParser>(RegisterBytesParser);
 
     public void RegisterBytesParser(IBytesParser bytesParser)
     {
@@ -82,30 +121,13 @@ internal class ExtensionsManager
             return false;
         }
 
-        ensureLoaded(ref bytesParsersLoaded, () => bytesParsers.IsEmpty, LoadBytesParsersFromAssemblies);
+        ensureLoaded(ref bytesParsersLoaded, LoadBytesParsersFromAssemblies);
 
         return bytesParsers.TryGetValue(formatIdentifyer, out bytesParser);
     }
 
     private void LoadSupportedParametersExtension()
-    {
-        var assemblies = AppDomain.CurrentDomain.GetAssemblies();
-        foreach (var assembly in assemblies)
-        {
-            try
-            {
-                var types = assembly.GetTypes();
-                foreach (var type in types)
-                    if (typeof(ISupportedParametersExtension).IsAssignableFrom(type) && !type.IsInterface && !type.IsAbstract)
-                        if (Activator.CreateInstance(type) is ISupportedParametersExtension supportedParametersExtension)
-                            RegisterSupportedParametersExtension(supportedParametersExtension);
-            }
-            catch
-            {
-                // Ignore assemblies that can't be loaded
-            }
-        }
-    }
+        => loadFromAssemblies<ISupportedParametersExtension>(RegisterSupportedParametersExtension);
 
     public void RegisterSupportedParametersExtension(ISupportedParametersExtension supportedParametersExtension)
     {
@@ -116,7 +138,7 @@ internal class ExtensionsManager
 
     public bool TryGetSupportedParametersExtensions(EManufacturer manufacturer, out IReadOnlyCollection<ISupportedParametersExtension> supportedParametersExtensionsResult)
     {
-        ensureLoaded(ref supportedParametersExtensionsLoaded, () => supportedParametersExtensions.IsEmpty, LoadSupportedParametersExtension);
+        ensureLoaded(ref supportedParametersExtensionsLoaded, LoadSupportedParametersExtension);
 
         supportedParametersExtensionsResult = extensionsFor(manufacturer).ToList();
         return true;
@@ -138,7 +160,7 @@ internal class ExtensionsManager
     {
         try
         {
-            ensureLoaded(ref supportedParametersExtensionsLoaded, () => supportedParametersExtensions.IsEmpty, LoadSupportedParametersExtension);
+            ensureLoaded(ref supportedParametersExtensionsLoaded, LoadSupportedParametersExtension);
 
             bool isBlueprintModelParameter = false;
             bool isBlueprintModelPersonalityParameter = false;
@@ -184,24 +206,7 @@ internal class ExtensionsManager
     }
 
     private void LoadModulesExtension()
-    {
-        var assemblies = AppDomain.CurrentDomain.GetAssemblies();
-        foreach (var assembly in assemblies)
-        {
-            try
-            {
-                var types = assembly.GetTypes();
-                foreach (var type in types)
-                    if (typeof(IModulesExtension).IsAssignableFrom(type) && !type.IsInterface && !type.IsAbstract)
-                        if (Activator.CreateInstance(type) is IModulesExtension modulesExtension)
-                            RegisterModulesExtension(modulesExtension);
-            }
-            catch
-            {
-                // Ignore assemblies that can't be loaded
-            }
-        }
-    }
+        => loadFromAssemblies<IModulesExtension>(RegisterModulesExtension);
     public void RegisterModulesExtension(IModulesExtension modulesExtension)
     {
         if (!modulesExtensions.ContainsKey(modulesExtension.Key))
@@ -210,7 +215,7 @@ internal class ExtensionsManager
     }
     public bool TryGetModulesExtensions(EManufacturer manufacturer, out IReadOnlyCollection<IModulesExtension> modulesExtensionsResult)
     {
-        ensureLoaded(ref modulesExtensionsLoaded, () => modulesExtensions.IsEmpty, LoadModulesExtension);
+        ensureLoaded(ref modulesExtensionsLoaded, LoadModulesExtension);
 
         List<IModulesExtension> result = new();
 
@@ -232,18 +237,33 @@ internal class ExtensionsManager
     public bool TryGetMatchingModules(AbstractRemoteRDMDevice device, IReadOnlyCollection<Type> existingTypes, out IReadOnlyCollection<IParameterIDModule> modulesResult)
     {
         List<IParameterIDModule> result = new();
+        modulesResult = result.AsReadOnly();
+        if (!this.TryGetModulesExtensions((EManufacturer)device.UID.ManufacturerID, out IReadOnlyCollection<IModulesExtension> modulesExtensionsResult))
+            return false;
+        ERDM_Parameter[] supportedParameters;
         try
         {
-            if (this.TryGetModulesExtensions((EManufacturer)device.UID.ManufacturerID, out IReadOnlyCollection<IModulesExtension> modulesExtensionsResult))
-                foreach (var modulesExtension in modulesExtensionsResult)
-                    if (modulesExtension.TryGetModules(device.DeviceModel.GetSupportedParameters().Select(spm => spm.Parameter).ToArray(), out IReadOnlyCollection<Type> modulTypes))
-                        foreach (var modulType in modulTypes)
-                            if (existingTypes?.Contains(modulType) != true && modulesExtension.TryCreateModuleInstance(modulType, device, out IParameterIDModule moduleInstance))
-                                result.Add(moduleInstance);
+            supportedParameters = device.DeviceModel.GetSupportedParameters().Select(spm => spm.Parameter).ToArray();
         }
         catch (Exception e)
         {
             Logger?.LogError(e);
+            return false;
+        }
+        // one failing extension must not keep the modules of the others (e.g. the standard ones) from the device
+        foreach (var modulesExtension in modulesExtensionsResult)
+        {
+            try
+            {
+                if (modulesExtension.TryGetModules(supportedParameters, out IReadOnlyCollection<Type> modulTypes))
+                    foreach (var modulType in modulTypes)
+                        if (existingTypes?.Contains(modulType) != true && modulesExtension.TryCreateModuleInstance(modulType, device, out IParameterIDModule moduleInstance))
+                            result.Add(moduleInstance);
+            }
+            catch (Exception e)
+            {
+                Logger?.LogError(e, $"Error in the modules extension '{modulesExtension.Key}'");
+            }
         }
         modulesResult = result.AsReadOnly();
         return result.Count != 0;

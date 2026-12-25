@@ -901,6 +901,8 @@ public class TestEndpointsModuleCoverage
             Assert.That(await module.SetLabelOfAll("All"), Is.True);
             Assert.That(await module.SetTimingOfAll(2), Is.True);
             Assert.That(await module.SetBackgroundDiscoveryOfAll(true), Is.True);
+            // E1.37-7 6.9: the device changes no input endpoint, the remote one is not shown with background discovery either
+            Assert.That(module.Endpoints.Single(e => e.EndpointId == endpoints[1].EndpointId).BackgroundDiscovery, Is.Not.True);
             Assert.That(await module.SetDiscoveryStateOfAll(ERDM_DiscoveryState.NOT_ACTIVE), Is.True);
             Assert.That(await module.SetModeOfAll(ERDM_EndpointMode.DISABLED), Is.True);
         }
