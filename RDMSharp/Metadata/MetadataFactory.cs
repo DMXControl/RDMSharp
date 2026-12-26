@@ -410,6 +410,9 @@ public static partial class MetadataFactory
     }
     private static MetadataJSONObjectDefine getDefine(ParameterBag parameter)
     {
+        // a define of one's own comes before the built-in ones
+        if (ownDefineOf(parameter) is MetadataJSONObjectDefine own)
+            return own;
         var defines = waitForDefines();
         var version = GetMetadataSchemaVersions().First();
         if (parameter.PID == ERDM_Parameter.QUEUED_MESSAGE)
