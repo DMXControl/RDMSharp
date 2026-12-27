@@ -1,6 +1,6 @@
 # RDMSharp
 
-[![Coverage](https://codecov.io/gh/DMXControl/RDMSharp/branch/main/graph/badge.svg)](https://codecov.io/gh/DMXControl/RDMSharp)
+[![Coverage](https://raw.githubusercontent.com/DMXControl/RDMSharp/badges/coverage.svg)](https://github.com/DMXControl/RDMSharp/actions/workflows/main.yml?query=branch%3Amain)
 
 RDMSharp is a C# library that abstracts the communication using Remote Device Management (RDM) protocol, making it easier for developers to integrate RDM functionality into their .NET applications. The library provides a standardized and user-friendly API for sending and receiving RDM messages, managing devices, and handling RDM discovery.
 
