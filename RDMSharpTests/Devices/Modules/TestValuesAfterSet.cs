@@ -1,6 +1,7 @@
 using RDMSharp.Metadata;
 using RDMSharp.RDM.Device.Module;
 using RDMSharpTests.Devices.Mock;
+using System.Collections.Concurrent;
 using System.ComponentModel;
 
 namespace RDMSharpTests.RDM.Devices.Modules;
@@ -8,6 +9,7 @@ namespace RDMSharpTests.RDM.Devices.Modules;
 /// <summary>
 /// After a SET of a remote device the new value is there at once and told (the tables of a controller follow the events): the module
 /// raises its property, the cache its parameter, and DEVICE_INFO (address, personality, footprint) is read again.
+/// The cache stores a value before it tells it, so the events are awaited too. They come from other threads, hence the queues.
 /// </summary>
 public class TestValuesAfterSet
 {
@@ -34,19 +36,20 @@ public class TestValuesAfterSet
         using var g = generated;
         using var r = remote;
         var module = remote.Modules.OfType<DMX_StartAddressModule>().Single();
-        var told = new List<string?>();
-        ((INotifyPropertyChanged)module).PropertyChanged += (_, e) => told.Add(e.PropertyName);
-        var parameters = new List<ERDM_Parameter>();
-        remote.ParameterValueChanged += (_, e) => parameters.Add(e.Parameter);
+        var told = new ConcurrentQueue<string?>();
+        ((INotifyPropertyChanged)module).PropertyChanged += (_, e) => told.Enqueue(e.PropertyName);
+        var parameters = new ConcurrentQueue<ERDM_Parameter>();
+        remote.ParameterValueChanged += (_, e) => parameters.Enqueue(e.Parameter);
 
         Assert.That(await module.SetDMXAddress(222), Is.True);
+        Assert.That(module.DMXAddress, Is.EqualTo(222), "the cache has the value at once");
+        await Wait.UntilAsync(() => told.Contains(nameof(DMX_StartAddressModule.DMXAddress)) && parameters.Contains(ERDM_Parameter.DMX_START_ADDRESS));
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(module.DMXAddress, Is.EqualTo(222), "the cache has the value at once");
             Assert.That(told, Does.Contain(nameof(DMX_StartAddressModule.DMXAddress)));
             Assert.That(parameters, Does.Contain(ERDM_Parameter.DMX_START_ADDRESS));
         }
-        await Wait.UntilAsync(() => remote.DeviceInfo.Dmx512StartAddress == 222);
+        await Wait.UntilAsync(() => remote.DeviceInfo.Dmx512StartAddress == 222 && parameters.Contains(ERDM_Parameter.DEVICE_INFO));
         using (Assert.EnterMultipleScope())
         {
             Assert.That(remote.DeviceInfo.Dmx512StartAddress, Is.EqualTo(222), "DEVICE_INFO is read again");
@@ -61,11 +64,12 @@ public class TestValuesAfterSet
         using var g = generated;
         using var r = remote;
         var module = remote.Modules.OfType<DMX_PersonalityModule>().Single();
-        var told = new List<string?>();
-        ((INotifyPropertyChanged)module).PropertyChanged += (_, e) => told.Add(e.PropertyName);
+        var told = new ConcurrentQueue<string?>();
+        ((INotifyPropertyChanged)module).PropertyChanged += (_, e) => told.Enqueue(e.PropertyName);
 
         Assert.That(await module.SetPersonality(2), Is.True);
-        await Wait.UntilAsync(() => remote.DeviceInfo.Dmx512CurrentPersonality == 2 && remote.DeviceInfo.Dmx512Footprint == 8);
+        await Wait.UntilAsync(() => remote.DeviceInfo.Dmx512CurrentPersonality == 2 && remote.DeviceInfo.Dmx512Footprint == 8
+            && module.CurrentPersonalityId == 2 && !told.IsEmpty);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(remote.DeviceInfo.Dmx512CurrentPersonality, Is.EqualTo(2), "DEVICE_INFO is read again");
@@ -82,14 +86,12 @@ public class TestValuesAfterSet
         using var g = generated;
         using var r = remote;
         var module = remote.Modules.OfType<DeviceLabelModule>().Single();
-        var told = new List<string?>();
-        ((INotifyPropertyChanged)module).PropertyChanged += (_, e) => told.Add(e.PropertyName);
+        var told = new ConcurrentQueue<string?>();
+        ((INotifyPropertyChanged)module).PropertyChanged += (_, e) => told.Enqueue(e.PropertyName);
 
         Assert.That(await module.SetDeviceLabel("101"), Is.True);
-        using (Assert.EnterMultipleScope())
-        {
-            Assert.That(module.DeviceLabel, Is.EqualTo("101"));
-            Assert.That(told, Is.Not.Empty);
-        }
+        Assert.That(module.DeviceLabel, Is.EqualTo("101"));
+        await Wait.UntilAsync(() => !told.IsEmpty);
+        Assert.That(told, Is.Not.Empty);
     }
 }
