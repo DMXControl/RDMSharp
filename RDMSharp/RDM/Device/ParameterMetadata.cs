@@ -44,11 +44,18 @@ public class ParameterMetadata : INotifyPropertyChanged
         }
     }
 
-    private List<PeerToPeerProcess> peerToPeerProcesses = new List<PeerToPeerProcess>();
-    public IReadOnlyCollection<PeerToPeerProcess> PeerToPeerProcesses => peerToPeerProcesses;
+    // the requests of a parameter run on several threads: the lists are changed and read under their lock, readers get a copy
+    private readonly List<PeerToPeerProcess> peerToPeerProcesses = new List<PeerToPeerProcess>();
+    public IReadOnlyCollection<PeerToPeerProcess> PeerToPeerProcesses
+    {
+        get { lock (peerToPeerProcesses) return peerToPeerProcesses.ToArray(); }
+    }
 
-    private List<RequestResponseHistoryEntry> requestResponseHistory = new List<RequestResponseHistoryEntry>();
-    public IReadOnlyCollection<RequestResponseHistoryEntry> RequestResponseHistory => requestResponseHistory;
+    private readonly List<RequestResponseHistoryEntry> requestResponseHistory = new List<RequestResponseHistoryEntry>();
+    public IReadOnlyCollection<RequestResponseHistoryEntry> RequestResponseHistory
+    {
+        get { lock (requestResponseHistory) return requestResponseHistory.ToArray(); }
+    }
 
     public event EventHandler<RequestResponseHistoryEntry> OnRequestResponseHistoryAdded;
 
@@ -126,20 +133,29 @@ public class ParameterMetadata : INotifyPropertyChanged
     {
         process.PropertyChanged += Process_PropertyChanged;
         process.OnRequestResponseHistoryAdded += Process_OnRequestResponseHistoryAdded;
-        peerToPeerProcesses.Add(process);
+        lock (peerToPeerProcesses)
+            peerToPeerProcesses.Add(process);
     }
 
     private void Process_OnRequestResponseHistoryAdded(object sender, RequestResponseHistoryEntry entry)
     {
         const int maxHistoryEntries = 20;
-        requestResponseHistory.Add(entry);
-
-        if (requestResponseHistory.Count > maxHistoryEntries)
+        lock (requestResponseHistory)
         {
-            int excessEntries = requestResponseHistory.Count - maxHistoryEntries;
-            requestResponseHistory.RemoveRange(0, excessEntries);
+            requestResponseHistory.Add(entry);
+            if (requestResponseHistory.Count > maxHistoryEntries)
+                requestResponseHistory.RemoveRange(0, requestResponseHistory.Count - maxHistoryEntries);
         }
         OnRequestResponseHistoryAdded?.Invoke(this, entry);
+    }
+
+    /// <summary>A process that is done: out of the list, and its events no longer keep it (and this) alive.</summary>
+    private void removePeerToPeerProcess(PeerToPeerProcess process)
+    {
+        lock (peerToPeerProcesses)
+            peerToPeerProcesses.Remove(process);
+        process.PropertyChanged -= Process_PropertyChanged;
+        process.OnRequestResponseHistoryAdded -= Process_OnRequestResponseHistoryAdded;
     }
 
     private void Process_PropertyChanged(object sender, PropertyChangedEventArgs e)
@@ -151,11 +167,11 @@ public class ParameterMetadata : INotifyPropertyChanged
                 switch (process.State)
                 {
                     case PeerToPeerProcess.EPeerToPeerProcessState.Finished:
-                        peerToPeerProcesses.Remove(process);
+                        removePeerToPeerProcess(process);
                         LastUpdated = DateTime.Now;
                         break;
                     case PeerToPeerProcess.EPeerToPeerProcessState.Failed:
-                        peerToPeerProcesses.Remove(process);
+                        removePeerToPeerProcess(process);
                         break;
                 }
                 break;

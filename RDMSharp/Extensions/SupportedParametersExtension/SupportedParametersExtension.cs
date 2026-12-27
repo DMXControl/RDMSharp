@@ -211,8 +211,8 @@ public sealed class SupportedParametersExtension : AbstractSupportedParametersEx
         }
 
         // Remote Device not send LIST_INTERFACES Parameter but has Interface Parameters it!
-        if (parameters.Any(p => ((ushort)p) > 0x7000 &&
-                                ((ushort)p) <= 0x700D))
+        if (parameters.Any(p => p > ERDM_Parameter.LIST_INTERFACES &&
+                                p <= ERDM_Parameter.DNS_DOMAIN_NAME))
         {
             if (!parameters.Contains(ERDM_Parameter.LIST_INTERFACES))
             {
@@ -222,8 +222,8 @@ public sealed class SupportedParametersExtension : AbstractSupportedParametersEx
         }
 
         // Remote Device not send ENDPOINT_LIST Parameter but has Endpoint Parameters it!
-        if (parameters.Any(p => ((ushort)p) > 0x9000 &&
-                                ((ushort)p) <= 0x900D))
+        if (parameters.Any(p => p > ERDM_Parameter.ENDPOINT_LIST &&
+                                p <= ERDM_Parameter.BINDING_CONTROL_FIELDS))
         {
             if (!parameters.Contains(ERDM_Parameter.ENDPOINT_LIST))
             {

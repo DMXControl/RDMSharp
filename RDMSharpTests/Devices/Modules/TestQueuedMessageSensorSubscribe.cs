@@ -95,6 +95,24 @@ public class TestQueuedMessageSensorSubscribe
         }
     }
 
+    [Test, MaxTime(60000)]
+    public async Task TestRemoteKeepsAQueuedSensorValueByItsSensor()
+    {
+        generated = new MockGeneratedDevice1(DEVICE_UID, new IModule[] { new QueuedMessageSensorSubscribeModule(1) });
+        using MockDevice mockDevice = new MockDevice(DEVICE_UID);
+        await Wait.UntilAsync(() => mockDevice.AllDataPulled);
+
+        generated.Sensors[1].UpdateValue(new RDMSensorValue(1, 4321));
+        await Wait.UntilAsync(() => mockDevice.Sensors.TryGetValue(1, out var s) && s.PresentValue == 4321);
+
+        // the queued value is the entry of its sensor, it does not replace the values of the others
+        Assert.That(mockDevice.ParameterValues.TryGetValue(ERDM_Parameter.SENSOR_VALUE, out object? cached), Is.True);
+        Assert.That(cached, Is.InstanceOf<ConcurrentDictionary<object, object>>());
+        var values = (ConcurrentDictionary<object, object>)cached!;
+        Assert.That(values.Count, Is.EqualTo(5), "every sensor keeps its value");
+        Assert.That(values.Values.OfType<RDMSensorValue>().Single(v => v.SensorId == 1).PresentValue, Is.EqualTo(4321));
+    }
+
     /// <summary>The sensors of the SENSOR_VALUE messages in the queue, until it is empty.</summary>
     private byte[] drainQueue()
     {

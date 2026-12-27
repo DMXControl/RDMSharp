@@ -22,6 +22,12 @@ public class PeerToPeerProcess : INotifyPropertyChanged
     /// </summary>
     internal const int MAX_ACK_TIMER_RESPONSES = 20;
 
+    /// <summary>
+    /// How long a process waits for the request of another process to the same device: one second longer than a request may take
+    /// (<see cref="GlobalTimers.RequestTimeout"/>).
+    /// </summary>
+    internal static TimeSpan TransactionLockTimeout => TimeSpan.FromMilliseconds(GlobalTimers.Instance.RequestTimeout + 1000);
+
     public enum EPeerToPeerProcessState
     {
         Waiting,
@@ -125,7 +131,8 @@ public class PeerToPeerProcess : INotifyPropertyChanged
     public Func<RDMMessage, Task> BeforeSendMessage;
     public Func<RDMMessage, Task> ResponseMessage;
 
-    private readonly ConcurrentBag<RequestResponseHistoryEntry> requestResponseHistory = new ConcurrentBag<RequestResponseHistoryEntry>();
+    // in the order of the requests (a bag has none: its last is not the last request when the process went on on another thread)
+    private readonly ConcurrentQueue<RequestResponseHistoryEntry> requestResponseHistory = new ConcurrentQueue<RequestResponseHistoryEntry>();
     public IEnumerable<RequestResponseHistoryEntry> RequestResponseHistory => requestResponseHistory.ToList();
 
     internal event EventHandler<RequestResponseHistoryEntry> OnRequestResponseHistoryAdded;
@@ -194,7 +201,8 @@ public class PeerToPeerProcess : INotifyPropertyChanged
             {
                 // One request at a time to a device. The lock is released whatever happens in between (an exception of a handler, a return),
                 // and only if it is held: a wait that timed out goes on without the lock, it has nothing to release.
-                bool locked = await RDMSharp.Instance.lockTransaktion(UID, TimeSpan.FromSeconds(7));
+                // The wait outlasts one request that runs into its timeout, else the next one is sent while the device still answers.
+                bool locked = await RDMSharp.Instance.lockTransaktion(UID, TransactionLockTimeout);
                 RequestResponseHistoryEntry historyEntry;
                 RequestResult responseResult;
                 try
@@ -205,7 +213,7 @@ public class PeerToPeerProcess : INotifyPropertyChanged
                     if (BeforeSendMessage != null)
                         await BeforeSendMessage(request);
                     historyEntry = new RequestResponseHistoryEntry(request);
-                    requestResponseHistory.Add(historyEntry);
+                    requestResponseHistory.Enqueue(historyEntry);
                     PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RequestResponseHistory)));
                     OnRequestResponseHistoryAdded?.Invoke(this, historyEntry);
 

@@ -407,6 +407,34 @@ public abstract class AbstractRDMCache : IDisposable
     }
 
     /// <summary>
+    /// The index a queued answer of an indexed parameter is for: the value of the field the GET request asks with (one field, also
+    /// part of the answer, e.g. the sensor of SENSOR_VALUE). <c>null</c> for a parameter the cache holds without index.
+    /// </summary>
+    private object indexOfQueuedResponse(ParameterBag responseBag, DataTreeBranch response)
+    {
+        if (response.Children is null || responseBag.PID == ERDM_Parameter.QUEUED_MESSAGE || responseBag.PID == ERDM_Parameter.STATUS_MESSAGES)
+            return null;
+        if (this.parameterValues.TryGetValue(responseBag.PID, out object current) && current is not ConcurrentDictionary<object, object>)
+            return null;
+        MetadataJSONObjectDefine define;
+        try
+        {
+            define = MetadataFactory.GetDefine(responseBag);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+        if (define is null || !define.GetRequest.HasValue || define.GetRequest.Value.ListOfFields is not { Length: 1 } fields)
+            return null;
+        string name = fields[0].ObjectType.Name;
+        foreach (var child in response.Children)
+            if (string.Equals(child.Name, name))
+                return child.Value;
+        return null;
+    }
+
+    /// <summary>
     /// The number of indexes of the range of <paramref name="intType"/> (in its own type, the loop counts with it): a range from 0
     /// (e.g. DNS_IPV4_NAME_SERVER 0 to 2) has one more than its maximum. The maximum, if the count does not fit into the type.
     /// </summary>
@@ -677,7 +705,13 @@ public abstract class AbstractRDMCache : IDisposable
                     PeerToPeerProcess ptpProcess = new PeerToPeerProcess(ERDM_Command.GET_COMMAND, uid, subDevice, parameterBag, dataTreeBranch);
                     await runPeerToPeerProcess(ptpProcess);
                     if (!ptpProcess.ResponsePayloadObject.IsUnset && !isQueuedStatusMessagesOfUnsupportedParameter(parameterBag, ptpProcess))
-                        updateParameterValuesDataTreeBranch(new ParameterDataCacheBag(ptpProcess.ParameterBag.PID, parameterBag.PID == ERDM_Parameter.QUEUED_MESSAGE || parameterBag.PID == ERDM_Parameter.STATUS_MESSAGES ? null : i), ptpProcess.ResponsePayloadObject);
+                    {
+                        // a queued answer (e.g. SENSOR_VALUE) carries the index it is for in its own payload
+                        object index = parameterBag.PID == ERDM_Parameter.QUEUED_MESSAGE || parameterBag.PID == ERDM_Parameter.STATUS_MESSAGES
+                            ? indexOfQueuedResponse(ptpProcess.ParameterBag, ptpProcess.ResponsePayloadObject)
+                            : i;
+                        updateParameterValuesDataTreeBranch(index is null ? new ParameterDataCacheBag(ptpProcess.ParameterBag.PID) : new ParameterDataCacheBag(ptpProcess.ParameterBag.PID, index), ptpProcess.ResponsePayloadObject);
+                    }
                     return new RequestResult(ptpProcess);
                 }
             }

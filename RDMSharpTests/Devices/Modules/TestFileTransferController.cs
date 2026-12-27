@@ -491,4 +491,24 @@ public class TestFileTransferController
         Assert.That(wrong.ResponseData, Is.EqualTo(0x1234u));
         Assert.That(s.Responder.Initiates - before, Is.EqualTo(AbstractFileTransferModule.MaxRetries + 1), "started again 3 times");
     }
+
+    /// <summary>A SET:FTC_COMMIT without an answer is not sent again: the device may have taken the file already.</summary>
+    [Test, Retry(2), MaxTime(120000)]
+    public async Task TestUpload_CommitWithoutAnswerIsSentOnce()
+    {
+        using var s = await create(0x7B77);
+        byte[] file = firmware(150);
+        int commits = 0;
+        var result = await uploadWith(s, (m, next) =>
+        {
+            if (!isRequest(m, ERDM_Command.SET_COMMAND, ERDM_Parameter.FTC_COMMIT))
+                return null;
+            Interlocked.Increment(ref commits);
+            next(); // the device takes the file, its answer does not arrive
+            return refuse(m);
+        }, file);
+        Assert.That(result.Success, Is.False, result.Message);
+        Assert.That(commits, Is.EqualTo(1), "committed once");
+        Assert.That(s.Responder.Files[0].Content, Is.EqualTo(file));
+    }
 }

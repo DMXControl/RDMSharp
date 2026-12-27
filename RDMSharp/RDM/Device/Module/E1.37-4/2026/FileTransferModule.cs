@@ -714,9 +714,9 @@ public abstract class AbstractFileTransferModule : AbstractParameterIDModule
             throw new InvalidOperationException("A transfer is done by a remote device");
     }
 
-    private async Task<T> request<T>(ERDM_Command command, ERDM_Parameter parameter, object payload, CancellationToken ct) where T : class
+    private async Task<T> request<T>(ERDM_Command command, ERDM_Parameter parameter, object payload, CancellationToken ct, int retries = MaxRetries) where T : class
     {
-        for (int attempt = 0; attempt <= MaxRetries; attempt++)
+        for (int attempt = 0; attempt <= retries; attempt++)
         {
             ct.ThrowIfCancellationRequested();
             object response = await ParentRemoteDevice.RequestParameterWithPayload(command, parameter, payload).ConfigureAwait(false);
@@ -938,9 +938,10 @@ public abstract class AbstractFileTransferModule : AbstractParameterIDModule
         }
 
         State = EFtcTransferState.Committing;
-        var committed = await request<FtcCommitResponse>(ERDM_Command.SET_COMMAND, FtcParameters.Commit, commitRequest, ct).ConfigureAwait(false);
+        // sent once: without its answer it is unknown whether the device got it, a second commit could make it take the file twice
+        var committed = await request<FtcCommitResponse>(ERDM_Command.SET_COMMAND, FtcParameters.Commit, commitRequest, ct, retries: 0).ConfigureAwait(false);
         if (committed is null)
-            return fail("No response to SET:FTC_COMMIT");
+            return fail("No response to SET:FTC_COMMIT: not sent again, the device may take the file already");
         if (committed.ResponseStatus != ERDM_FtcResponseStatus.STATUS_OK)
             return fail($"SET:FTC_COMMIT: {committed.ResponseStatus}", committed.ResponseStatus, committed.ResponseData);
         if (!testMode)
