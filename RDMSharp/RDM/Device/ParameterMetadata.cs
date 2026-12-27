@@ -59,6 +59,9 @@ public class ParameterMetadata : INotifyPropertyChanged
 
     public event EventHandler<RequestResponseHistoryEntry> OnRequestResponseHistoryAdded;
 
+    /// <summary>How many requests (each with its answer) of a parameter are kept; the oldest go first.</summary>
+    public static int MaxHistoryEntries { get; set; } = 200;
+
     public ParameterMetadata(ERDM_Parameter parameter)
     {
         Parameter = parameter;
@@ -139,12 +142,12 @@ public class ParameterMetadata : INotifyPropertyChanged
 
     private void Process_OnRequestResponseHistoryAdded(object sender, RequestResponseHistoryEntry entry)
     {
-        const int maxHistoryEntries = 20;
+        int max = Math.Max(1, MaxHistoryEntries);
         lock (requestResponseHistory)
         {
             requestResponseHistory.Add(entry);
-            if (requestResponseHistory.Count > maxHistoryEntries)
-                requestResponseHistory.RemoveRange(0, requestResponseHistory.Count - maxHistoryEntries);
+            if (requestResponseHistory.Count > max)
+                requestResponseHistory.RemoveRange(0, requestResponseHistory.Count - max);
         }
         OnRequestResponseHistoryAdded?.Invoke(this, entry);
     }

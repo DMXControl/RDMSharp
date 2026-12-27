@@ -1,6 +1,7 @@
 ﻿using RDMSharp.Metadata;
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -135,6 +136,40 @@ public class RDMSharp
             semaphore.Release();
         }
     }
+
+    #region The requests of each device
+    /// <summary>How many requests (each with its answer) are kept per device (UID); the oldest go first.</summary>
+    public static int MaxRequestResponseHistoryPerDevice { get; set; } = 1000;
+
+    private readonly ConcurrentDictionary<UID, LinkedList<RequestResponseHistoryEntry>> requestResponseHistories = new();
+
+    /// <summary>A request was sent to a device (its answer is set on the entry when it comes).</summary>
+    public event EventHandler<RequestResponseHistoryEntry> RequestResponseHistoryAdded;
+
+    /// <summary>
+    /// All requests sent to the device <paramref name="uid"/> (all its parameters and sub-devices, also those of its model), oldest
+    /// first, at most <see cref="MaxRequestResponseHistoryPerDevice"/>.
+    /// </summary>
+    public IReadOnlyList<RequestResponseHistoryEntry> GetRequestResponseHistory(UID uid)
+    {
+        if (!requestResponseHistories.TryGetValue(uid, out var history))
+            return Array.Empty<RequestResponseHistoryEntry>();
+        lock (history)
+            return history.ToArray();
+    }
+
+    internal void addRequestResponseHistoryEntry(RequestResponseHistoryEntry entry)
+    {
+        var history = requestResponseHistories.GetOrAdd(entry.Request.DestUID, _ => new LinkedList<RequestResponseHistoryEntry>());
+        lock (history)
+        {
+            history.AddLast(entry);
+            while (history.Count > Math.Max(1, MaxRequestResponseHistoryPerDevice))
+                history.RemoveFirst();
+        }
+        RequestResponseHistoryAdded?.InvokeFailSafe(this, entry);
+    }
+    #endregion
 
     internal void AddRemoteDeviceToCache(AbstractRemoteRDMDevice abstractRemoteRDMDevice)
     {

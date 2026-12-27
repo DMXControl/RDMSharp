@@ -214,6 +214,7 @@ public class PeerToPeerProcess : INotifyPropertyChanged
                         await BeforeSendMessage(request);
                     historyEntry = new RequestResponseHistoryEntry(request);
                     requestResponseHistory.Enqueue(historyEntry);
+                    RDMSharp.Instance?.addRequestResponseHistoryEntry(historyEntry);
                     PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RequestResponseHistory)));
                     OnRequestResponseHistoryAdded?.Invoke(this, historyEntry);
 

@@ -1078,7 +1078,8 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
         DataTreeBranch dataTreeBranch = DataTreeBranch.FromObject(payload, null, parameterBag, command);
 
         PeerToPeerProcess ptpProcess = new PeerToPeerProcess(command, this.UID, this.Subdevice, parameterBag, dataTreeBranch);
-        await ptpProcess.Run();
+        // like every request of the device: in the metadata of the parameter (its history, how it ended) and with the flags of the controller
+        await runPeerToPeerProcess(ptpProcess);
         if (ptpProcess.State == PeerToPeerProcess.EPeerToPeerProcessState.Finished)
             return ptpProcess.ResponsePayloadObject.ParsedObject ?? ptpProcess.ResponsePayloadObject;
 

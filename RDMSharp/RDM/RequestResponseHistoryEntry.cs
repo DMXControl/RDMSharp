@@ -63,6 +63,11 @@ public class RequestResponseHistoryEntry : INotifyPropertyChanged
     {
         Request = request;
     }
+    /// <summary>A request that is answered already (e.g. read from a capture, or for a mock).</summary>
+    public RequestResponseHistoryEntry(RDMMessage request, RDMMessage response, string state = "Success") : this(request)
+    {
+        SetResponse(response, state);
+    }
 
     internal void SetResponse(RDMMessage response, string state = "Success")
     {
