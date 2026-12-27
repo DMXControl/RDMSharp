@@ -1,5 +1,6 @@
 {
   "name": "MODULATION_FREQUENCY",
+  "displayName": "Modulation Frequency",
   "notes": "E1.37-1",
   "manufacturer_id": 0,
   "pid": 839,

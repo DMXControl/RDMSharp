@@ -1,5 +1,6 @@
 {
   "name": "ENDPOINT_RESPONDER_LIST_CHANGE",
+  "displayName": "Endpoint Responder List Change",
   "notes": "E1.37-7",
   "manufacturer_id": 0,
   "pid": 2316,

@@ -1,5 +1,6 @@
 {
   "name": "DMX_FAIL_MODE",
+  "displayName": "DMX Fail Mode",
   "notes": "E1.37-1",
   "manufacturer_id": 0,
   "pid": 321,

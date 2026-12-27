@@ -1,5 +1,6 @@
 {
   "name": "BACKGROUND_QUEUED_STATUS_POLICY",
+  "displayName": "Background Queued Status Policy",
   "notes": "E1.37-7",
   "manufacturer_id": 0,
   "pid": 2318,

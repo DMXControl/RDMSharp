@@ -1,5 +1,6 @@
 {
   "name": "DMX_BLOCK_ADDRESS",
+  "displayName": "DMX Block Address",
   "notes": "E1.37-1",
   "manufacturer_id": 0,
   "pid": 320,

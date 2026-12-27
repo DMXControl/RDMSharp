@@ -1,5 +1,6 @@
 {
   "name": "DIMMER_INFO",
+  "displayName": "Dimmer Info",
   "notes": "E1.37-1",
   "manufacturer_id": 0,
   "pid": 832,

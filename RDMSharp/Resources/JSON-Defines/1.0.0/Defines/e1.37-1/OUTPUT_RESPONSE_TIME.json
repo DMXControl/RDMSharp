@@ -1,5 +1,6 @@
 {
   "name": "OUTPUT_RESPONSE_TIME",
+  "displayName": "Output Response Time",
   "notes": "E1.37-1",
   "manufacturer_id": 0,
   "pid": 837,

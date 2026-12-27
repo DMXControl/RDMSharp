@@ -1,5 +1,6 @@
 {
   "name": "ENDPOINT_TIMING_DESCRIPTION",
+  "displayName": "Endpoint Timing Description",
   "notes": "E1.37-7",
   "manufacturer_id": 0,
   "pid": 2314,

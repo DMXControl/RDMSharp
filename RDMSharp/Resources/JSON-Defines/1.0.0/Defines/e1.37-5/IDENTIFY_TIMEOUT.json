@@ -1,5 +1,6 @@
 {
   "name": "IDENTIFY_TIMEOUT",
+  "displayName": "Identify Timeout",
   "notes": "E1.37-5",
   "manufacturer_id": 0,
   "pid": 4176,

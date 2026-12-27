@@ -1,5 +1,6 @@
 {
   "name": "DEVICE_INFO_OFFSTAGE",
+  "displayName": "Device Info Offstage",
   "notes": "E1.37-5",
   "manufacturer_id": 0,
   "pid": 212,

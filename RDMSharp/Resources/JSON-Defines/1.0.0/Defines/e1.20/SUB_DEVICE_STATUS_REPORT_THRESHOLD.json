@@ -1,6 +1,6 @@
 {
   "name": "SUB_DEVICE_STATUS_REPORT_THRESHOLD",
-  "displayName": "Subdevice Status Report Threshold",
+  "displayName": "Sub-Device Status Report Threshold",
   "manufacturer_id": 0,
   "pid": 51,
   "version": 1,

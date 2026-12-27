@@ -1,5 +1,6 @@
 {
   "name": "POWER_ON_SELF_TEST",
+  "displayName": "Power On Self Test",
   "notes": "E1.37-1",
   "manufacturer_id": 0,
   "pid": 4164,

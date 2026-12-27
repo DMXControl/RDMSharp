@@ -1,5 +1,6 @@
 {
   "name": "COMMS_STATUS_NSC",
+  "displayName": "Comms Status NSC",
   "notes": "E1.37-5",
   "manufacturer_id": 0,
   "pid": 23,

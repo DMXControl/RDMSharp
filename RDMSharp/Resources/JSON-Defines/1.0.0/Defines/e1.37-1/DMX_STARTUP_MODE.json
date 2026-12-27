@@ -1,5 +1,6 @@
 {
   "name": "DMX_STARTUP_MODE",
+  "displayName": "DMX Startup Mode",
   "notes": "E1.37-1",
   "manufacturer_id": 0,
   "pid": 322,

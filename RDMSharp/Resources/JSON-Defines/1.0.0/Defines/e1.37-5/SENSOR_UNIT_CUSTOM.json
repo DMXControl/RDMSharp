@@ -1,5 +1,6 @@
 {
   "name": "SENSOR_UNIT_CUSTOM",
+  "displayName": "Sensor Unit Custom",
   "notes": "E1.37-5",
   "manufacturer_id": 0,
   "pid": 529,

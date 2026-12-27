@@ -1,5 +1,6 @@
 {
   "name": "METADATA_JSON_URL",
+  "displayName": "Metadata JSON URL",
   "notes": "E1.37-5",
   "manufacturer_id": 0,
   "pid": 84,

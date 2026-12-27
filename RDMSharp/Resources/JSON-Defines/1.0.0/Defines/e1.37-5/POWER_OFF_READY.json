@@ -1,5 +1,6 @@
 {
   "name": "POWER_OFF_READY",
+  "displayName": "Power Off Ready",
   "notes": "E1.37-5",
   "manufacturer_id": 0,
   "pid": 4177,

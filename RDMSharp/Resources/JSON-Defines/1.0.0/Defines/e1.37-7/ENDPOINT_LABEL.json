@@ -1,5 +1,6 @@
 {
   "name": "ENDPOINT_LABEL",
+  "displayName": "Endpoint Label",
   "notes": "E1.37-7",
   "manufacturer_id": 0,
   "pid": 2309,

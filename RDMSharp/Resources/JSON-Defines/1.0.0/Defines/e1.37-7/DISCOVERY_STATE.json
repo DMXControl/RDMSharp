@@ -1,5 +1,6 @@
 {
   "name": "DISCOVERY_STATE",
+  "displayName": "Discovery State",
   "notes": "E1.37-7",
   "manufacturer_id": 0,
   "pid": 2311,

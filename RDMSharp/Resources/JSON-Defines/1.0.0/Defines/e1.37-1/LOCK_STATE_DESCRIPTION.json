@@ -1,5 +1,6 @@
 {
   "name": "LOCK_STATE_DESCRIPTION",
+  "displayName": "Lock State Description",
   "notes": "E1.37-1",
   "manufacturer_id": 0,
   "pid": 1602,

@@ -1,5 +1,6 @@
 {
   "name": "PRESET_STATUS",
+  "displayName": "Preset Status",
   "notes": "E1.37-1",
   "manufacturer_id": 0,
   "pid": 4162,

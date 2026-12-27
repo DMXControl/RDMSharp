@@ -1,5 +1,6 @@
 {
   "name": "FIRMWARE_URL",
+  "displayName": "Firmware URL",
   "notes": "E1.37-5",
   "manufacturer_id": 0,
   "pid": 210,
