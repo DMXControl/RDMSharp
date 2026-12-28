@@ -369,4 +369,37 @@ public class TestSilentParameters
         Assert.That(isSilent(remoteAnswering, ERDM_Parameter.IDENTIFY_DEVICE), Is.False, "a device of the model answers the parameter, so it is not ignored");
     }
     #endregion
+
+    #region A NACK for an index the device does not have
+    private static RDMMessage unsupportedCommandClass(ERDM_Parameter parameter)
+        => new RDMMessage(ERDM_NackReason.UNSUPPORTED_COMMAND_CLASS) { Parameter = parameter, Command = ERDM_Command.GET_COMMAND_RESPONSE };
+
+    /// <summary>
+    /// Some devices answer an index they do not have with UNSUPPORTED_COMMAND_CLASS instead of DATA_OUT_OF_RANGE (a curve description
+    /// after the last curve). A GET that was answered shows the device supports GET: that NACK does not take GET away, before or after.
+    /// </summary>
+    [Test]
+    public void TestAWrongNackForAMissingIndexDoesNotTakeGetAway()
+    {
+        var after = SupportedParameterMetadata.Create(ERDM_Parameter.CURVE_DESCRIPTION);
+        after.ReportAnswered(get: true);
+        after.HandleNack(unsupportedCommandClass(ERDM_Parameter.CURVE_DESCRIPTION));
+
+        var before = SupportedParameterMetadata.Create(ERDM_Parameter.CURVE_DESCRIPTION);
+        before.HandleNack(unsupportedCommandClass(ERDM_Parameter.CURVE_DESCRIPTION));
+        Assert.That(before.UnsupportedCommandClasses, Is.EqualTo(ERDM_CommandClass.GET), "precondition: without an answer GET is taken as not supported");
+        before.ReportAnswered(get: true);
+
+        var setOnly = SupportedParameterMetadata.Create(ERDM_Parameter.CURVE_DESCRIPTION);
+        setOnly.ReportAnswered();
+        setOnly.HandleNack(unsupportedCommandClass(ERDM_Parameter.CURVE_DESCRIPTION));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(after.UnsupportedCommandClasses, Is.EqualTo(ERDM_CommandClass.NONE), "NACK after an answered GET");
+            Assert.That(before.UnsupportedCommandClasses, Is.EqualTo(ERDM_CommandClass.NONE), "NACK before an answered GET");
+            Assert.That(setOnly.UnsupportedCommandClasses, Is.EqualTo(ERDM_CommandClass.GET), "an answer of another command does not show GET");
+        }
+    }
+    #endregion
 }

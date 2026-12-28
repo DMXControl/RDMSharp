@@ -218,15 +218,21 @@ public sealed class RDMDeviceModel : AbstractRDMCache, IRDMDeviceModel
     /// </summary>
     public bool IsListedOrRequired(ERDM_Parameter parameter) => isListedOrRequired(parameter);
 
+    /// <summary>
+    /// The devices of the model list <paramref name="parameter"/> in SUPPORTED_PARAMETERS. The supported parameters hold more: those
+    /// RDMSharp or an extension of the manufacturer adds (e.g. METADATA_JSON, DMX_START_ADDRESS of a device with a start address).
+    /// </summary>
+    public bool IsListed(ERDM_Parameter parameter) => listedParameters.ContainsKey(parameter);
+
     internal void ReportSilent(ERDM_Parameter parameter, UID uid)
     {
         if (this.supportedParameters is not null && this.supportedParameters.TryGetValue(parameter, out SupportedParameterMetadata supportedParameterMetadata))
             supportedParameterMetadata.ReportSilent(uid);
     }
-    internal void ReportAnswered(ERDM_Parameter parameter)
+    internal void ReportAnswered(ERDM_Parameter parameter, bool get = false)
     {
         if (this.supportedParameters is not null && this.supportedParameters.TryGetValue(parameter, out SupportedParameterMetadata supportedParameterMetadata))
-            supportedParameterMetadata.ReportAnswered();
+            supportedParameterMetadata.ReportAnswered(get);
     }
 
     internal RDMDeviceModel(UID uid, SubDevice subdevice, RDMDeviceInfo deviceInfo)
@@ -340,7 +346,7 @@ public sealed class RDMDeviceModel : AbstractRDMCache, IRDMDeviceModel
     {
         missedRequests.TryRemove((process.ParameterBag.PID, process.RequestIndex), out _);
         answeredParameters.TryAdd(process.ParameterBag.PID, 0);
-        ReportAnswered(process.ParameterBag.PID);
+        ReportAnswered(process.ParameterBag.PID, process.Command == ERDM_Command.GET_COMMAND);
     }
     /// <summary>
     /// Asks again for what got no answer, with the device that asks (the one that was used before can be gone). Every entry a few times,

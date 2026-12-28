@@ -642,7 +642,7 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
         unansweredRequests.TryRemove((parameter, process.RequestIndex), out _);
         // The answer of any device withdraws what was reported about the parameter, not only the one of the device that reported it:
         // a parameter that is answered is not ignored.
-        deviceModel?.ReportAnswered(parameter);
+        deviceModel?.ReportAnswered(parameter, process.Command == ERDM_Command.GET_COMMAND);
 
         if (parameter == ERDM_Parameter.SENSOR_VALUE && process.ResponsePayloadObject.ParsedObject is RDMSensorValue sensorValue)
             updateSensor(sensorValue);

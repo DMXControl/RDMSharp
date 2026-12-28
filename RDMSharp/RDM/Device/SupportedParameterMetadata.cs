@@ -56,8 +56,18 @@ public class SupportedParameterMetadata : INotifyPropertyChanged
         if (silentReports.Count >= 2 || reports >= 2)
             IsSilent = true;
     }
-    internal void ReportAnswered()
+    /// <summary>A GET of the parameter was answered: the device supports GET, whatever a NACK of another request says.</summary>
+    private volatile bool getAnswered;
+
+    internal void ReportAnswered(bool get = false)
     {
+        if (get && !getAnswered)
+        {
+            getAnswered = true;
+            // a NACK UNSUPPORTED_COMMAND_CLASS before (e.g. for an index the device does not have) did not mean GET
+            if (UnsupportedCommandClasses.HasFlag(ERDM_CommandClass.GET))
+                UnsupportedCommandClasses &= ~ERDM_CommandClass.GET;
+        }
         // called for every answer: nothing to do for almost all of them
         if (silentReports.IsEmpty && !IsSilent)
             return;
@@ -182,7 +192,8 @@ public class SupportedParameterMetadata : INotifyPropertyChanged
                     this.IsSupported = false;
                     break;
                 case ERDM_NackReason.UNSUPPORTED_COMMAND_CLASS:
-                    if (message.Command == ERDM_Command.GET_COMMAND_RESPONSE)
+                    // devices answer an index they do not have with it too (GLP FR-1, CURVE_DESCRIPTION): after an answered GET it is not GET
+                    if (message.Command == ERDM_Command.GET_COMMAND_RESPONSE && !getAnswered)
                         this.UnsupportedCommandClasses |= ERDM_CommandClass.GET;
                     if (message.Command == ERDM_Command.SET_COMMAND_RESPONSE)
                         this.UnsupportedCommandClasses |= ERDM_CommandClass.SET;
