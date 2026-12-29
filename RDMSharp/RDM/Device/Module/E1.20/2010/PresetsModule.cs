@@ -20,7 +20,7 @@ public class PresetsModule : AbstractParameterIDModule
 
     private bool initialized = false;
     private RDMPresetPlayback currentPlayBack;
-    public RDMPresetPlayback? CurrentPlayback
+    public RDMPresetPlayback CurrentPlayback
     {
         get
         {

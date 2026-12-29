@@ -531,7 +531,7 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
             if (sd.Subdevice.IsRoot)
                 continue;
             sd.RootDevice = this;
-            sd.performInitialize(dict[sd.Subdevice]);
+            _ = sd.performInitialize(dict[sd.Subdevice]);
         }
     }
 
