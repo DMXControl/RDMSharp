@@ -43,6 +43,11 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
 
     private RDMDeviceInfo deviceInfo;
     public override RDMDeviceInfo DeviceInfo { get { return deviceInfo; } }
+    private void setDeviceInfo(RDMDeviceInfo info)
+    {
+        this.deviceInfo = info;
+        MetadataFactory.SetModelOfDevice(UID, Subdevice, info);
+    }
 
     private RDMDeviceModel deviceModel;
     public RDMDeviceModel DeviceModel
@@ -557,7 +562,7 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
                 rpl = ptpProcess.ResponsePayloadObject;
                 if (rpl?.ParsedObject is RDMDeviceInfo _deviceInfo)
                 {
-                    this.deviceInfo = _deviceInfo;
+                    setDeviceInfo(_deviceInfo);
                     updateParameterValuesDependeciePropertyBag(ERDM_Parameter.DEVICE_INFO, ptpProcess.ResponsePayloadObject);
                     updateParameterValuesDataTreeBranch(new ParameterDataCacheBag(ERDM_Parameter.DEVICE_INFO), ptpProcess.ResponsePayloadObject);
                     await getDeviceModelAndCollectAllParameters();
@@ -570,7 +575,7 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
         else
         {
             rpl = DataTreeBranch.FromObject(deviceInfo, null, ERDM_Command.GET_COMMAND_RESPONSE, ERDM_Parameter.DEVICE_INFO);
-            this.deviceInfo = deviceInfo;
+            setDeviceInfo(deviceInfo);
             updateParameterValuesDependeciePropertyBag(ERDM_Parameter.DEVICE_INFO, rpl.Value);
             updateParameterValuesDataTreeBranch(new ParameterDataCacheBag(ERDM_Parameter.DEVICE_INFO), rpl.Value);
             await getDeviceModelAndCollectAllParameters();
@@ -807,7 +812,7 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
             await runPeerToPeerProcess(ptpProcess);
             if (ptpProcess.ResponsePayloadObject.ParsedObject is RDMDeviceInfo info)
             {
-                this.deviceInfo = info;
+                setDeviceInfo(info);
                 updateParameterValuesDependeciePropertyBag(ERDM_Parameter.DEVICE_INFO, ptpProcess.ResponsePayloadObject);
                 updateParameterValuesDataTreeBranch(new ParameterDataCacheBag(ERDM_Parameter.DEVICE_INFO), ptpProcess.ResponsePayloadObject);
             }
@@ -1348,7 +1353,7 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
                 case ERDM_Parameter.DEVICE_INFO:
                     // also from a queued message or the regular update, not only from a request of DEVICE_INFO itself
                     if (e.NewValue is RDMDeviceInfo info)
-                        this.deviceInfo = info;
+                        setDeviceInfo(info);
                     if (isAnotherModel(this.DeviceInfo))
                     {
                         _ = Task.Run(() => readAgainAsAnotherModel(this.DeviceInfo));

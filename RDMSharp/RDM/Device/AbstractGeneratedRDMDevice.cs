@@ -302,6 +302,7 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
         switch (property)
         {
             case nameof(DeviceInfo):
+                MetadataFactory.SetModelOfDevice(UID, Subdevice, this.DeviceInfo);
                 trySetParameter(ERDM_Parameter.DEVICE_INFO, this.DeviceInfo);
                 trySetParameter(ERDM_Parameter.BOOT_SOFTWARE_VERSION_ID, this.DeviceInfo.SoftwareVersionId);
                 break;

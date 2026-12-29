@@ -514,13 +514,11 @@ public class RDMMessage : IEquatable<RDMMessage>
                 if (this.ParameterData?.Length == 0)
                     return valueCache = null;
 
-                ushort manufacturer = 0;
-                if (this.Command.HasFlag(ERDM_Command.RESPONSE))
-                    manufacturer = SourceUID.ManufacturerID;
-                else
-                    manufacturer = DestUID.ManufacturerID;
-
-                var parameterBag = new ParameterBag(this.Parameter, manufacturer);
+                var device = this.Command.HasFlag(ERDM_Command.RESPONSE) ? SourceUID : DestUID;
+                // with the model of the device if its DEVICE_INFO is known: the same parameter can be another one on another model
+                var parameterBag = MetadataFactory.GetParameterBagOfDevice(this.Parameter, device, SubDevice);
+                if (MetadataFactory.DependsOnUnknownModel(parameterBag, Command))
+                    return valueCache = null;
                 try
                 {
                     // Parameter Data that does not fit the define is not interpreted
@@ -586,6 +584,8 @@ public class RDMMessage : IEquatable<RDMMessage>
             }
             if (val != null)
                 b.AppendLine("Value: " + valueString());
+            else if (ParameterData is { Length: > 0 } && ResponseType is null or ERDM_ResponseType.ACK or ERDM_ResponseType.ACK_OVERFLOW)
+                b.AppendLine("Data: " + BitConverter.ToString(ParameterData).Replace('-', ' ')); // not interpreted
 
             string valueString()
             {
