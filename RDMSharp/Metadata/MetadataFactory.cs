@@ -81,9 +81,19 @@ public static partial class MetadataFactory
             return list.AsReadOnly();
         }
     }
+    /// <summary>
+    /// The defines and schemas in the assembly. Its other JSON files (without a version in the path) are left out.
+    /// </summary>
     public static IReadOnlyCollection<string> GetResources(Assembly assembly)
     {
-        return assembly.GetManifestResourceNames().Where(p => p.EndsWith(JSON_ENDING)).ToList().AsReadOnly();
+        return GetResources(assembly.GetManifestResourceNames());
+    }
+    internal static IReadOnlyCollection<string> GetResources(IEnumerable<string> names)
+    {
+        var json = names.Where(p => p.EndsWith(JSON_ENDING)).ToLookup(MetadataVersion.hasVersion);
+        if (json[false].Any())
+            Logger?.LogDebug($"{json[false].Count()} JSON file(s) without a version in the path are no defines, left out: {json[false].First()} ...");
+        return json[true].ToList().AsReadOnly();
     }
     /// <summary>
     /// Starts loading the defines (only once) and returns the Task every caller can wait for.

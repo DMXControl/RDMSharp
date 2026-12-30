@@ -25,6 +25,14 @@ namespace RDMSharp.Metadata
             IsSchema = isSchema;
             Assembly = assembly;
         }
+        private const string VERSION_PATTERN = @"_(\d+)\._(\d+)\._(\d+)";
+        /// <summary>
+        /// Whether the path holds a version, as those of the defines and their schema do; other JSON files of an assembly do not.
+        /// </summary>
+        internal static bool hasVersion(string path)
+        {
+            return !string.IsNullOrWhiteSpace(path) && Regex.IsMatch(path, VERSION_PATTERN);
+        }
         internal static string getVersion(string path)
         {
             if (string.IsNullOrWhiteSpace(path))
@@ -33,8 +41,7 @@ namespace RDMSharp.Metadata
             if (!path.ToLower().EndsWith(".json"))
                 throw new ArgumentException($"The given Paths should end with .json ({nameof(path)})");
 
-            string pattern = @"_(\d+)\._(\d+)\._(\d+)";
-            var match = Regex.Match(path, pattern);
+            var match = Regex.Match(path, VERSION_PATTERN);
 
             if (match.Success)
             {

@@ -60,6 +60,16 @@ public class TestMetadataFactoryLookups
     }
 
     [Test]
+    public void TestOtherJsonFilesOfAnAssemblyAreNoDefines()
+    {
+        const string define = "Lib.Resources.JSON_Defines._1._0._0.Defines.Maker.0x8082 Label.json";
+        const string schema = "Lib.Resources.JSON_Defines._1._0._0.schema.json";
+        var found = MetadataFactory.GetResources(["Definitions/device-a42.json", define, "device.schema.json", schema, "README.md"]);
+
+        Assert.That(found, Is.EqualTo(new[] { define, schema }), "a foreign file does not keep the defines after it from being loaded");
+    }
+
+    [Test]
     public void TestAddingAResourceProviderTwiceIsHarmless()
     {
         var assembly = Assembly.GetExecutingAssembly();
