@@ -33,11 +33,13 @@ public sealed class ModuleGroup
     public string Name { get; }
     public string DisplayName { get; }
 
-    private ModuleGroup(Type type, ModuleGroupAttribute attribute)
+    /// <summary>A group whose interface has no <see cref="ModuleGroupAttribute"/>, e.g. one of a project that does not reference this library.</summary>
+    public ModuleGroup(Type type, string name, string displayName)
     {
+        ArgumentNullException.ThrowIfNull(type);
         Interface = type;
-        Name = attribute.Name;
-        DisplayName = attribute.DisplayName;
+        Name = name;
+        DisplayName = displayName;
     }
 
     /// <summary>The group of <paramref name="module"/>, <c>null</c> if it belongs to none.</summary>
@@ -51,7 +53,7 @@ public sealed class ModuleGroup
         IEnumerable<Type> interfaces = type.IsInterface ? type.GetInterfaces().Prepend(type) : type.GetInterfaces();
         foreach (var candidate in interfaces.OrderBy(i => i.FullName, StringComparer.Ordinal))
             if (candidate.GetCustomAttributes(typeof(ModuleGroupAttribute), false).FirstOrDefault() is ModuleGroupAttribute attribute)
-                return new ModuleGroup(candidate, attribute);
+                return new ModuleGroup(candidate, attribute.Name, attribute.DisplayName);
         return null;
     }
 
@@ -60,7 +62,7 @@ public sealed class ModuleGroup
     /// the ESTA parameter, else the one with the lowest parameter.
     /// </summary>
     public IModule Leading(IEnumerable<IModule> modules)
-        => modules.Where(m => ReferenceEquals(Of(m)?.Interface, Interface))
+        => modules.Where(Interface.IsInstanceOfType)
             .OrderBy(m => string.Equals(m.Name, Name, StringComparison.Ordinal) ? 0 : 1)
             .ThenBy(m => m is IParameterIDModule { SupportedParameters.Count: > 0 } parameters ? parameters.SupportedParameters.Min(p => (ushort)p) : ushort.MaxValue)
             .ThenBy(m => m.Name, StringComparer.Ordinal)
