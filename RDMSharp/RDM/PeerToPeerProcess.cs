@@ -301,9 +301,13 @@ public class PeerToPeerProcess : INotifyPropertyChanged
                         }
                         else if (Define != null)
                         {
+                            _byteArray = MetadataFactory.WithoutCount(ParameterBag, commandResponse, _byteArray);
                             // the (put together) Parameter Data has to fit the define, otherwise it is not interpreted and the Response stays Unset
                             if (MetadataFactory.ValidatePayload(Define, commandResponse, _byteArray, out string reason) == EPayloadValidation.Valid)
                                 ResponsePayloadObject = MetadataFactory.ParseDataToPayload(Define, commandResponse, _byteArray);
+                            else if (MetadataFactory.IsNotApplicable(ParameterBag, commandResponse, _byteArray))
+                                // no value, and no fault of the device: the Response stays Unset
+                                Logger?.LogDebug($"Response of {UID} SubDevice: {SubDevice} Parameter: {ParameterBag.PID} ({Command}): not applicable at present");
                             else if (request.Parameter == ParameterBag.PID
                                 && MetadataFactory.TryRepairPayload(Define, commandResponse, parameterData, _byteArray, out byte[] repaired, out string note)
                                 && MetadataFactory.ValidatePayload(Define, commandResponse, repaired, out _) == EPayloadValidation.Valid)

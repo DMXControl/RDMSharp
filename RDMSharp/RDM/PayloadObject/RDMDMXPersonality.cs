@@ -21,6 +21,7 @@ public class RDMDMXPersonality : AbstractRDMPayloadObjectOneOf
     public byte CurrentPersonality { get; private set; }
     [DataTreeObjectDependecieProperty("personality", ERDM_Parameter.OUTPUT_RESPONSE_TIME_DESCRIPTION, Command.ECommandDublicate.GetRequest)]
 
+    /// <summary>The number of personalities; 0 if the device did not tell it (it is then in the DEVICE_INFO only).</summary>
     [DataTreeObjectProperty("personality_count", 1)]
     public byte OfPersonalities { get; private set; }
 
@@ -35,7 +36,7 @@ public class RDMDMXPersonality : AbstractRDMPayloadObjectOneOf
 
     public override string ToString()
     {
-        return $"{CurrentPersonality} of {OfPersonalities}";
+        return OfPersonalities == 0 ? $"{CurrentPersonality}" : $"{CurrentPersonality} of {OfPersonalities}";
     }
     public static RDMDMXPersonality FromMessage(RDMMessage msg)
     {

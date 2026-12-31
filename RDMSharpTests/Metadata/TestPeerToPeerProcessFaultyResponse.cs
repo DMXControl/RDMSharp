@@ -130,6 +130,89 @@ public class TestPeerToPeerProcessFaultyResponse
         }
     }
 
+    /// <summary>A splitter answers DMX_PERSONALITY with the current personality only: the number of personalities is not told.</summary>
+    [Test, MaxTime(10000)]
+    public async Task TestPersonalityWithoutTheNumber()
+    {
+        var process = await runGet(ERDM_Parameter.DMX_PERSONALITY, (ERDM_ResponseType.ACK, new byte[] { 0x01 }));
+        var personality = process.ResponsePayloadObject.ParsedObject as RDMSharp.PayloadObject.RDMDMXPersonality;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(personality?.CurrentPersonality, Is.EqualTo(1));
+            Assert.That(personality?.OfPersonalities, Is.Zero);
+            Assert.That(personality?.ToString(), Is.EqualTo("1"));
+            Assert.That(process.ResponseRepairNote, Is.Not.Null);
+            Assert.That(process.ResponseIgnoredReason, Is.Null);
+        }
+        // too many bytes are no personality
+        process = await runGet(ERDM_Parameter.DMX_PERSONALITY, (ERDM_ResponseType.ACK, new byte[4]));
+        Assert.That(process.ResponsePayloadObject.IsUnset, Is.True);
+        Assert.That(process.ResponseIgnoredReason, Is.Not.Null);
+    }
+
+    /// <summary>A clock that was never set is no error: it is read and tells that it is not set.</summary>
+    [TestCase("00000000000000", 0)]
+    [TestCase("07D001010C1E05", 2000)]
+    [TestCase("07E8021E000000", 2024)]
+    [TestCase("270F0C1F180000", 9999)]
+    [MaxTime(10000)]
+    public async Task TestClockThatIsNotSet(string hex, int year)
+    {
+        var process = await runGet(ERDM_Parameter.REAL_TIME_CLOCK, (ERDM_ResponseType.ACK, Convert.FromHexString(hex)));
+        var clock = process.ResponsePayloadObject.ParsedObject as RDMSharp.PayloadObject.RDMRealTimeClock;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(clock?.IsSet, Is.False);
+            Assert.That(clock?.Year, Is.EqualTo(year));
+            Assert.That(clock?.ToString(), Is.EqualTo("Not set"));
+            Assert.That(Convert.ToHexString(clock?.ToPayloadData() ?? []), Is.EqualTo(hex));
+            Assert.That(process.ResponseIgnoredReason, Is.Null);
+        }
+    }
+
+    /// <summary>The registered "not applicable" gives no value and is no fault; the same data of another manufacturer is one.</summary>
+    [Test]
+    public void TestNotApplicable()
+    {
+        const EManufacturer MANUFACTURER = (EManufacturer)0x7FA1;
+        const ERDM_Parameter PARAMETER = (ERDM_Parameter)0x8F31;
+        MetadataFactory.RegisterNotApplicablePayload(MANUFACTURER, PARAMETER, 0x00);
+        var bag = new ParameterBag(PARAMETER, (ushort)MANUFACTURER);
+        const RDMSharp.Metadata.JSON.Command.ECommandDublicate GET = RDMSharp.Metadata.JSON.Command.ECommandDublicate.GetResponse;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(MetadataFactory.IsNotApplicable(bag, GET, new byte[] { 0x00 }), Is.True);
+            Assert.That(MetadataFactory.IsNotApplicable(bag, GET, new byte[] { 0x01 }), Is.False);
+            Assert.That(MetadataFactory.IsNotApplicable(bag, GET, new byte[] { 0x00, 0x00 }), Is.False);
+            Assert.That(MetadataFactory.IsNotApplicable(bag, RDMSharp.Metadata.JSON.Command.ECommandDublicate.SetRequest, new byte[] { 0x00 }), Is.False);
+            Assert.That(MetadataFactory.IsNotApplicable(new ParameterBag(PARAMETER, 0x7FA2), GET, new byte[] { 0x00 }), Is.False);
+            Assert.Throws<ArgumentOutOfRangeException>(() => MetadataFactory.RegisterNotApplicablePayload(MANUFACTURER, ERDM_Parameter.CURVE, 0x00));
+            Assert.Throws<ArgumentException>(() => MetadataFactory.RegisterNotApplicablePayload(EManufacturer.ESTA, PARAMETER, 0x00));
+        }
+    }
+
+    /// <summary>A value with the number of values behind it: only for the registered parameter, only for its answer to a GET.</summary>
+    [Test]
+    public void TestValueWithCount()
+    {
+        const EManufacturer MANUFACTURER = (EManufacturer)0x7FA1;
+        const ERDM_Parameter PARAMETER = (ERDM_Parameter)0x8F32;
+        MetadataFactory.RegisterValueWithCount(MANUFACTURER, PARAMETER);
+        var bag = new ParameterBag(PARAMETER, (ushort)MANUFACTURER);
+        const RDMSharp.Metadata.JSON.Command.ECommandDublicate GET = RDMSharp.Metadata.JSON.Command.ECommandDublicate.GetResponse;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(MetadataFactory.WithoutCount(bag, GET, new byte[] { 1, 3 }), Is.EqualTo(new byte[] { 1 }));
+            Assert.That(MetadataFactory.WithoutCount(bag, GET, new byte[] { 1 }), Is.EqualTo(new byte[] { 1 }));
+            Assert.That(MetadataFactory.WithoutCount(bag, GET, new byte[] { 1, 2, 3 }), Has.Length.EqualTo(3));
+            Assert.That(MetadataFactory.WithoutCount(bag, GET, null!), Is.Null);
+            Assert.That(MetadataFactory.WithoutCount(bag, RDMSharp.Metadata.JSON.Command.ECommandDublicate.SetRequest, new byte[] { 1, 3 }), Has.Length.EqualTo(2));
+            Assert.That(MetadataFactory.WithoutCount(new ParameterBag(PARAMETER, 0x7FA2), GET, new byte[] { 1, 3 }), Has.Length.EqualTo(2));
+            Assert.Throws<ArgumentOutOfRangeException>(() => MetadataFactory.RegisterValueWithCount(MANUFACTURER, ERDM_Parameter.CURVE));
+            Assert.Throws<ArgumentException>(() => MetadataFactory.RegisterValueWithCount(EManufacturer.ESTA, PARAMETER));
+        }
+    }
+
     [Test, MaxTime(10000)]
     public async Task TestFileListWithBytesAfterTheEntries()
     {

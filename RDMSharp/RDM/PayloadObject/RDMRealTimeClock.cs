@@ -9,14 +9,13 @@ namespace RDMSharp.PayloadObject;
 [DataTreeObject(ERDM_Parameter.REAL_TIME_CLOCK, Command.ECommandDublicate.SetRequest)]
 public class RDMRealTimeClock : AbstractRDMPayloadObject, IComparable
 {
-    [DataTreeObjectConstructor]
     public RDMRealTimeClock(
-        [DataTreeObjectParameter("year")] ushort year = 2003,
-        [DataTreeObjectParameter("month")] byte month = 1,
-        [DataTreeObjectParameter("day")] byte day = 1,
-        [DataTreeObjectParameter("hour")] byte hour = 0,
-        [DataTreeObjectParameter("minute")] byte minute = 0,
-        [DataTreeObjectParameter("second")] byte second = 0)
+        ushort year = 2003,
+        byte month = 1,
+        byte day = 1,
+        byte hour = 0,
+        byte minute = 0,
+        byte second = 0)
     {
         if (year < 2003)
             throw new ArgumentOutOfRangeException($"{nameof(year)} shold be a value between 2003 and 65535 but is {year}");
@@ -41,6 +40,33 @@ public class RDMRealTimeClock : AbstractRDMPayloadObject, IComparable
 
         // DateTime knows neither: a leap second is the last second of its minute, 24:mm is that time of the next day
         this.Date = new DateTime(year, month, day, 0, minute, Math.Min(second, (byte)59)).AddHours(hour);
+        this.IsSet = true;
+    }
+
+    /// <summary>
+    /// The time as it was received. A clock that was never set (or lost its time) answers a time that does not exist or is not allowed,
+    /// e.g. only zeros or the year 2000: no error, <see cref="IsSet"/> is then <c>false</c> and the values are kept as they came.
+    /// </summary>
+    [DataTreeObjectConstructor]
+    public RDMRealTimeClock(
+        [DataTreeObjectParameter("year")] ushort? year,
+        [DataTreeObjectParameter("month")] byte? month,
+        [DataTreeObjectParameter("day")] byte? day,
+        [DataTreeObjectParameter("hour")] byte? hour,
+        [DataTreeObjectParameter("minute")] byte? minute,
+        [DataTreeObjectParameter("second")] byte? second)
+    {
+        this.Year = year ?? 0;
+        this.Month = month ?? 0;
+        this.Day = day ?? 0;
+        this.Hour = hour ?? 0;
+        this.Minute = minute ?? 0;
+        this.Second = second ?? 0;
+        if (this.Year is < 2003 or >= 9999 || this.Month is < 1 or > 12 || this.Day < 1 || this.Day > DateTime.DaysInMonth(this.Year, this.Month)
+            || this.Hour > 24 || this.Minute > 59 || this.Second > 61)
+            return;
+        this.Date = new RDMRealTimeClock(this.Year, this.Month, this.Day, this.Hour, this.Minute, this.Second).Date;
+        this.IsSet = true;
     }
     public RDMRealTimeClock(DateTime dateTime)
         : this((ushort)dateTime.Year,
@@ -53,7 +79,11 @@ public class RDMRealTimeClock : AbstractRDMPayloadObject, IComparable
 
     }
 
+    /// <summary>The time of the clock; <see cref="DateTime.MinValue"/> if it is not set (<see cref="IsSet"/>).</summary>
     public DateTime Date { get; private set; }
+
+    /// <summary>Whether the clock told a time that exists and is allowed (from 2003).</summary>
+    public bool IsSet { get; private set; }
 
     [DataTreeObjectProperty("year", 0)]
     public ushort Year { get; private set; }
@@ -71,7 +101,7 @@ public class RDMRealTimeClock : AbstractRDMPayloadObject, IComparable
 
     public override string ToString()
     {
-        return $"{Date:G}";
+        return IsSet ? $"{Date:G}" : "Not set";
     }
 
     public override byte[] ToPayloadData()

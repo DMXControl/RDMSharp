@@ -21,6 +21,7 @@ public sealed class RealTimeClockModule : AbstractParameterIDModule
     /// <summary>The present time of the clock of a generated device.</summary>
     private DateTime generatedNow => DateTime.Now + offset;
 
+    /// <summary>The time of the clock, <c>null</c> as long as it is not known and for a clock that is not set.</summary>
     public DateTime? RealTimeClock
     {
         get
@@ -32,7 +33,7 @@ public sealed class RealTimeClockModule : AbstractParameterIDModule
                 if (res is DateTime dateTime)
                     return dateTime;
                 if (res is RDMRealTimeClock rdmRealTimeClock)
-                    return rdmRealTimeClock.Date;
+                    return rdmRealTimeClock.IsSet ? rdmRealTimeClock.Date : null;
             }
             return null;
         }
@@ -47,6 +48,9 @@ public sealed class RealTimeClockModule : AbstractParameterIDModule
                 RunSafe(() => SetClock(dateTime));
         }
     }
+    /// <summary>The remote device answered, but its clock is not set (<see cref="RDMRealTimeClock.IsSet"/>).</summary>
+    public bool IsClockUnset => ParentGeneratedDevice is null
+        && ParentDevice?.TryGetParameterValue(ERDM_Parameter.REAL_TIME_CLOCK, out object res) == true && res is RDMRealTimeClock { IsSet: false };
     /// <summary>
     /// Sets the clock of every remote device that has one to the time of this computer if it is off by more than
     /// <see cref="SyncTolerance"/>: once it is read and then every <see cref="GlobalTimers.RealTimeClockUpdateTimerInterval"/>
@@ -123,9 +127,10 @@ public sealed class RealTimeClockModule : AbstractParameterIDModule
             }
             catch (Exception)
             {
-                // a date that does not exist (e.g. 31 February) can not be parsed
+                // not parsed
             }
-            if (clock is null)
+            // a date that does not exist (e.g. 31 February) or is before 2003 is not taken
+            if (clock is not { IsSet: true })
                 answer = new RDMMessage(message.PDL == RDMRealTimeClock.PDL ? ERDM_NackReason.DATA_OUT_OF_RANGE : ERDM_NackReason.FORMAT_ERROR);
             else
             {

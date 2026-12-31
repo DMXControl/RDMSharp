@@ -515,7 +515,8 @@ public static partial class MetadataFactory
     /// <summary>
     /// The payload object of the parameter data of <paramref name="parameter"/>, e.g. data put together from several ACK_OVERFLOW responses,
     /// which do not fit into one <see cref="RDMMessage"/>. <c>null</c> when the parameter has no define, its <paramref name="command"/> has
-    /// no data, or the data do not fit the define (<paramref name="reason"/> tells why).
+    /// no data, or the data do not fit the define (<paramref name="reason"/> tells why). An answer that says
+    /// "not applicable" is no fault (<see cref="IsNotApplicable"/>). Faulty data is not completed here (<see cref="TryRepairPayload"/>).
     /// </summary>
     public static object ParsePayload(ParameterBag parameter, ERDM_Command command, byte[] data, out string reason)
     {
@@ -529,8 +530,13 @@ public static partial class MetadataFactory
         define.GetCommand(commandType, out Command? cmd);
         if (cmd is null || !cmd.HasValue || cmd.Value.GetIsEmpty())
             return null;
+        data = WithoutCount(parameter, commandType, data);
         if (ValidatePayload(define, commandType, data, out reason) != EPayloadValidation.Valid)
+        {
+            if (IsNotApplicable(parameter, commandType, data))
+                reason = null;
             return null;
+        }
         return ParseDataToPayload(define, commandType, data).ParsedObject;
     }
 

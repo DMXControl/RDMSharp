@@ -51,6 +51,8 @@ public static partial class MetadataFactory
     /// the endpoint is the requested one, the list change number is unknown (0).</item>
     /// <item>E1.37-4 FTC_FILELIST: complete file entries followed by fewer bytes than one entry (seen: a fixture with FTC version 0.3,
     /// 34 bytes of 0x01 after its two entries). The complete entries are taken, the rest is dropped.</item>
+    /// <item>E1.20 DMX_PERSONALITY: a single byte (seen: a splitter without a DMX footprint). It is the current personality,
+    /// the number of personalities is unknown (0) and stays the one of the DEVICE_INFO.</item>
     /// </list>
     /// </summary>
     /// <param name="requestData">The Parameter Data of the request the Payload answers</param>
@@ -101,6 +103,15 @@ public static partial class MetadataFactory
             int complete = data.Length / FTC_FILELIST_ENTRY_LENGTH * FTC_FILELIST_ENTRY_LENGTH;
             repaired = data.Take(complete).ToArray();
             note = $"{complete / FTC_FILELIST_ENTRY_LENGTH} complete file entries taken, {data.Length - complete} bytes after them dropped";
+            return true;
+        }
+
+        if (define.PID == (ushort)ERDM_Parameter.DMX_PERSONALITY
+            && commandType == Command.ECommandDublicate.GetResponse
+            && data?.Length == 1)
+        {
+            repaired = new byte[] { data[0], 0 };
+            note = $"taken as the current personality {data[0]}, the number of personalities is not told";
             return true;
         }
         return false;
