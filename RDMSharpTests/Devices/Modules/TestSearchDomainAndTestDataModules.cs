@@ -92,6 +92,9 @@ public class TestSearchDomainAndTestDataModules
         while (!mockDevice.IsInitialized)
             await Task.Delay(100);
 
+        // the length of a pattern is no index: it is not asked for every length while the device is read
+        Assert.That(mockDevice.ParameterMetadataBag.TryGetValue(ERDM_Parameter.TEST_DATA, out var metadata) ? metadata.RequestResponseHistory : [], Is.Empty);
+
         var domain = mockDevice.Modules.OfType<SearchDomainModule>().Single();
         await Wait.UntilAsync(() => domain.SearchDomain == "show.lan.");
         Assert.That(domain.SearchDomain, Is.EqualTo("show.lan."));

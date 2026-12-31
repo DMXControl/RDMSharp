@@ -472,11 +472,17 @@ public abstract class AbstractRDMCache : IDisposable
         return 0;
     }
     /// <summary>
-    /// A GET of these is a step of a file transfer (E1.37-4): it needs the SessionID of a transfer, it is no value to read (read for each
-    /// SessionID 1-254 it would be 254 requests, and it keeps the session of a transfer alive).
+    /// A GET of these is an action with an argument, no value to read for every index:
+    /// <list type="bullet">
+    /// <item>a step of a file transfer (E1.37-4) needs the SessionID of a transfer (read for each SessionID 1-254 it would be 254 requests,
+    /// and it keeps the session of a transfer alive);</item>
+    /// <item>TEST_DATA (E1.37-5) asks for a test pattern of a length (read for each length 0-4096 it would be 4097 requests or more),
+    /// it is only asked on demand (<see cref="RDM.Device.Module.TestDataModule.RequestPattern"/>).</item>
+    /// </list>
     /// </summary>
-    private static readonly HashSet<ERDM_Parameter> transferSteps = new()
+    private static readonly HashSet<ERDM_Parameter> notReadByIndex = new()
     {
+        ERDM_Parameter.TEST_DATA,
         ERDM_Parameter.FTC_INITIATE,
         ERDM_Parameter.FTC_TRANSFER_UPLOAD,
         ERDM_Parameter.FTC_COMMIT,
@@ -544,7 +550,7 @@ public abstract class AbstractRDMCache : IDisposable
 
     protected async Task<RequestResult> requestGetParameterWithPayload(ParameterBag parameterBag, MetadataJSONObjectDefine define, UID uid, SubDevice subDevice, object i = null)
     {
-        if (transferSteps.Contains(MetadataFactory.PayloadParameterOf(parameterBag.ManufacturerID, parameterBag.PID)))
+        if (notReadByIndex.Contains(MetadataFactory.PayloadParameterOf(parameterBag.ManufacturerID, parameterBag.PID)))
             return new RequestResult(0);
         define.GetCommand(Metadata.JSON.Command.ECommandDublicate.GetRequest, out var cmd);
         var req = cmd.Value.GetRequiredProperties();

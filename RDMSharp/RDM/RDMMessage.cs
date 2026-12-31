@@ -523,7 +523,8 @@ public class RDMMessage : IEquatable<RDMMessage>
                 {
                     // Parameter Data that does not fit the define is not interpreted
                     valueCache = MetadataFactory.ParsePayload(parameterBag, Command, this.ParameterData, out string reason);
-                    if (reason is not null)
+                    // an answer a controller completes is no reason for a warning (PeerToPeerProcess notes it)
+                    if (reason is not null && !MetadataFactory.CanRepairPayload(parameterBag, Command, this.ParameterData))
                         Logger?.LogWarning($"{this.Parameter} ({this.Command}) of {SourceUID} is not parsed: {reason}");
                     return valueCache;
                 }

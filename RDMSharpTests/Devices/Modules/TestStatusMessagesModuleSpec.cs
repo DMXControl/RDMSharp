@@ -191,7 +191,8 @@ public class TestStatusMessagesModuleSpec
             generatedModule.AddStatusMessage(new RDMStatusMessage(subDevice, ERDM_Status.ADVISORY, ERDM_StatusMessage.WATTS, 1));
         for (int i = 0; i < 20 && module.Entries.Count(e => e.SubDeviceId > 10) < StatusMessagesModule.MAX_ENTRIES; i++)
             await module.RequestMessages();
-        await Wait.UntilAsync(() => module.Entries.Any(e => e.SubDeviceId == StatusMessagesModule.MAX_ENTRIES + 10));
+        // the device tells each message once: a page the polling in the background got comes in a moment later
+        await Wait.UntilAsync(() => module.Entries.Count == StatusMessagesModule.MAX_ENTRIES && module.Entries.Any(e => e.SubDeviceId == StatusMessagesModule.MAX_ENTRIES + 10));
         Assert.That(module.Entries, Has.Count.EqualTo(StatusMessagesModule.MAX_ENTRIES), "the oldest go first");
     }
 

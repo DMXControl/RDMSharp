@@ -16,7 +16,8 @@ public abstract class AbstractSimpleEnumParameterIDModule<T> : AbstractSimplePar
                 return _value;
             if (ParentDevice.TryGetParameterValue(ModuleParameter, out object res) && tryConvert(res, out T typed))
                 return typed;
-            return _value;
+            // not known: the remote device did not tell it (yet), or it answered that it is not applicable
+            return ParentRemoteDevice is null ? _value : null;
         }
         set
         {

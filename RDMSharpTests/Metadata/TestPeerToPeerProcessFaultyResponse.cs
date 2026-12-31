@@ -144,6 +144,10 @@ public class TestPeerToPeerProcessFaultyResponse
             Assert.That(process.ResponseRepairNote, Is.Not.Null);
             Assert.That(process.ResponseIgnoredReason, Is.Null);
         }
+        // so the message on its own is no reason for a warning
+        var parameterBag = new ParameterBag(ERDM_Parameter.DMX_PERSONALITY);
+        Assert.That(MetadataFactory.CanRepairPayload(parameterBag, ERDM_Command.GET_COMMAND_RESPONSE, new byte[] { 1 }), Is.True);
+        Assert.That(MetadataFactory.CanRepairPayload(parameterBag, ERDM_Command.GET_COMMAND_RESPONSE, new byte[4]), Is.False);
         // too many bytes are no personality
         process = await runGet(ERDM_Parameter.DMX_PERSONALITY, (ERDM_ResponseType.ACK, new byte[4]));
         Assert.That(process.ResponsePayloadObject.IsUnset, Is.True);

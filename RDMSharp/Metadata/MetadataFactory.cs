@@ -539,6 +539,15 @@ public static partial class MetadataFactory
         return ParseDataToPayload(define, commandType, data).ParsedObject;
     }
 
+    /// <summary>Whether the data does not fit the define, but its meaning is unambiguous (<see cref="TryRepairPayload"/>).</summary>
+    internal static bool CanRepairPayload(ParameterBag parameter, ERDM_Command command, byte[] data)
+    {
+        var commandType = Tools.ConvertCommandDublicateToCommand(command);
+        return GetDefine(parameter) is { } define
+            && TryRepairPayload(define, commandType, Array.Empty<byte>(), data, out byte[] repaired, out _)
+            && ValidatePayload(define, commandType, repaired, out _) == EPayloadValidation.Valid;
+    }
+
     private const int MAX_PDL = 231;
     /// <summary>
     /// Adds the data of one field to the packets (one packet = max. 231 bytes of Parameter Data).
@@ -600,10 +609,12 @@ public static partial class MetadataFactory
     {
         return GetDefinedDataTreeObjectType(define, Tools.ConvertCommandDublicateToCommand(command));
     }
+    // every answer asks for its class: the search through the attributes of all classes is done once per key (null: it has none)
+    private static readonly ConcurrentDictionary<(EManufacturer, ERDM_Parameter, Command.ECommandDublicate, bool OnlyManufacturer), Type> definedDataTreeObjectTypes = new();
     private static Type getDefinedDataTreeObjectTypeOfManufacturer(EManufacturer manufacturer, ERDM_Parameter parameter, Command.ECommandDublicate commandType)
     {
-        return DefinedDataTreeObjects.FirstOrDefault(t => t.GetCustomAttributes<DataTreeObjectAttribute>()
-            .Any(attribute => attribute.Parameter == parameter && attribute.Command == commandType && attribute.Manufacturer == manufacturer));
+        return definedDataTreeObjectTypes.GetOrAdd((manufacturer, parameter, commandType, true), _ => DefinedDataTreeObjects.FirstOrDefault(t => t.GetCustomAttributes<DataTreeObjectAttribute>()
+            .Any(attribute => attribute.Parameter == parameter && attribute.Command == commandType && attribute.Manufacturer == manufacturer)));
     }
     public static Type GetDefinedDataTreeObjectType(EManufacturer manufacturer, ERDM_Parameter parameter, ERDM_Command command)
     {
@@ -619,12 +630,8 @@ public static partial class MetadataFactory
 
             return attrManu == manufacturer;
         }
-        return DefinedDataTreeObjects.Where(t =>
-        {
-            if (t.GetCustomAttributes<DataTreeObjectAttribute>().Any(attribute => attribute.Parameter == parameter && attribute.Command == commandType && checkManufacturer(attribute.Manufacturer)))
-                return true;
-            return false;
-        }).FirstOrDefault();
+        return definedDataTreeObjectTypes.GetOrAdd((manufacturer, parameter, commandType, false), _ => DefinedDataTreeObjects.FirstOrDefault(t => t.GetCustomAttributes<DataTreeObjectAttribute>()
+            .Any(attribute => attribute.Parameter == parameter && attribute.Command == commandType && checkManufacturer(attribute.Manufacturer))));
     }
 
     public static async Task AwaitInitialize()
