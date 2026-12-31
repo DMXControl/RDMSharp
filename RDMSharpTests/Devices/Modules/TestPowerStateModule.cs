@@ -210,6 +210,43 @@ public class TestPowerStateModule
         }
     }
 
+    /// <summary>A device that only tells its power state: known after it refused the first SET.</summary>
+    [Test, Retry(3)]
+    public async Task TestRemoteDeviceThatOnlyTellsItsState()
+    {
+        generated?.Dispose();
+        generated = null;
+        using var readOnly = new ReadOnlyPowerStateMockDevice(DEVCIE_UID);
+        while (!readOnly.IsInitialized)
+            await Task.Delay(100);
+        using MockDevice mockDevice = new MockDevice(DEVCIE_UID);
+        while (!mockDevice.IsInitialized || !mockDevice.AllDataPulled)
+            await Task.Delay(100);
+
+        var module = mockDevice.Modules.OfType<PowerStateModule>().Single();
+        Assert.That(module.IsSettable, Is.True, "nothing refused yet");
+        int raised = 0;
+        module.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(PowerStateModule.IsSettable))
+                Interlocked.Increment(ref raised);
+        };
+        Assert.That(await module.SetPowerState(ERDM_PowerState.SHUTDOWN), Is.False);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(module.IsSettable, Is.False);
+            Assert.That(raised, Is.EqualTo(1));
+            Assert.That(module.PowerState, Is.EqualTo(ERDM_PowerState.STANDBY), "the state of the device stays");
+        }
+    }
+
+    sealed class ReadOnlyPowerStateModule() : AbstractSimpleEnumParameterIDModule<ERDM_PowerState>(ERDM_PowerState.STANDBY, "ReadOnlyPowerState", ERDM_Parameter.POWER_STATE, ERDM_CommandClass.GET)
+    {
+        public override string DisplayName => "Power State";
+    }
+
+    class ReadOnlyPowerStateMockDevice(UID uid) : MockGeneratedDevice1(uid, new IModule[] { new ReadOnlyPowerStateModule() });
+
     class PowerStateModuleMockDevice : MockGeneratedDevice1
     {
         public PowerStateModuleMockDevice(UID uid) : base(uid, new IModule[] { new PowerStateModule(ERDM_PowerState.NORMAL) })

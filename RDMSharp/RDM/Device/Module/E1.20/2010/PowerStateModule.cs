@@ -1,4 +1,5 @@
-﻿using System.Threading.Tasks;
+﻿using System.Linq;
+using System.Threading.Tasks;
 
 namespace RDMSharp.RDM.Device.Module;
 
@@ -21,6 +22,13 @@ public sealed class PowerStateModule : AbstractSimpleEnumParameterIDModule<ERDM_
             base.Value = value;
         }
     }
+
+    /// <summary>
+    /// Whether the power state can be set: <c>false</c> once the remote device refused a SET with UNSUPPORTED_COMMAND_CLASS or said that it
+    /// only supports GET.
+    /// </summary>
+    public bool IsSettable
+        => ParentRemoteDevice?.DeviceModel?.GetSupportedParameters()?.FirstOrDefault(p => p.Parameter == _moduleParameter)?.UnsupportedCommandClasses.HasFlag(ERDM_CommandClass.SET) != true;
 
     public PowerStateModule(ERDM_PowerState initialPowerState) : base(
         initialPowerState,
@@ -47,6 +55,15 @@ public sealed class PowerStateModule : AbstractSimpleEnumParameterIDModule<ERDM_
 
     public async Task<bool> SetPowerState(ERDM_PowerState powerState)
     {
-        return await base.SetValue(powerState);
+        bool settable = IsSettable;
+        try
+        {
+            return await base.SetValue(powerState);
+        }
+        finally
+        {
+            if (settable != IsSettable)
+                OnPropertyChanged(nameof(IsSettable));
+        }
     }
 }
