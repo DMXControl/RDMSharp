@@ -3,7 +3,7 @@ using System.Threading.Tasks;
 
 namespace RDMSharp.RDM.Device.Module;
 
-public sealed class DisplayInvertModule : AbstractSimpleEnumParameterIDModule<ERDM_DisplayInvert>
+public sealed class DisplayInvertModule : AbstractSimpleEnumParameterIDModule<ERDM_DisplayInvert>, IDisplayInvertModule
 {
     private const string _moduleName = "DisplayInvert";
     private const string _moduleDisplayName = "Display Invert";

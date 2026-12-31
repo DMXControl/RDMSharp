@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 namespace RDMSharp.RDM.Device.Module;
 
 /// <summary>OUTPUT_RESPONSE_TIME (E1.37-1 4.8): how fast the output follows the level, selected from the settings of the device.</summary>
-public sealed class OutputResponseTimeModule : AbstractSelectionParameterIDModule<RDMOutputResponseTime, RDMOutputResponseTimeDescription>
+public sealed class OutputResponseTimeModule : AbstractSelectionParameterIDModule<RDMOutputResponseTime, RDMOutputResponseTimeDescription>, IOutputResponseTimeModule
 {
     private const string _moduleName = "OutputResponseTime";
     private const string _moduleDisplayName = "Output Response Time";

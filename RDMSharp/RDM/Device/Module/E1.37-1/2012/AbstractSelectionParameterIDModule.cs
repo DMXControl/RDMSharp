@@ -19,7 +19,7 @@ namespace RDMSharp.RDM.Device.Module;
 /// </summary>
 /// <typeparam name="TResponse">The GET response of the setting (current entry and number of entries).</typeparam>
 /// <typeparam name="TDescription">The GET response of the description of one entry.</typeparam>
-public abstract class AbstractSelectionParameterIDModule<TResponse, TDescription> : AbstractParameterIDModule
+public abstract class AbstractSelectionParameterIDModule<TResponse, TDescription> : AbstractParameterIDModule, ISelectionModule
     where TResponse : class
     where TDescription : class
 {
@@ -179,6 +179,8 @@ public abstract class AbstractSelectionParameterIDModule<TResponse, TDescription
         updateCurrentId(id);
         return true;
     }
+
+    Task<bool> ISelectionModule.SetValueAsync(byte id) => SelectAsync(id);
 
     protected override void OnParentGeneratedDeviceChanged(AbstractGeneratedRDMDevice device)
     {

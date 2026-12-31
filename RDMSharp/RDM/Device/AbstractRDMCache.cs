@@ -260,6 +260,8 @@ public abstract class AbstractRDMCache : IDisposable
                 await OnProcessTimedOut(ptpProcess);
             else if (ptpProcess.State == EPeerToPeerProcessState.Finished || ptpProcess.NackReason.HasValue)
                 OnProcessAnswered(ptpProcess);
+            if (!ptpProcess.ReceivedStatusMessages.IsUnset && IsParameterSupported(ERDM_Parameter.STATUS_MESSAGES))
+                updateParameterValuesDataTreeBranch(new ParameterDataCacheBag(ERDM_Parameter.STATUS_MESSAGES), ptpProcess.ReceivedStatusMessages);
         }
         catch (Exception e)
         {

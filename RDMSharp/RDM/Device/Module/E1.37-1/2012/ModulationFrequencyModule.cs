@@ -1,11 +1,12 @@
 ﻿using RDMSharp.PayloadObject;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
 namespace RDMSharp.RDM.Device.Module;
 
 /// <summary>MODULATION_FREQUENCY (E1.37-1 4.10): the PWM or similar frequency, selected from the settings of the device.</summary>
-public sealed class ModulationFrequencyModule : AbstractSelectionParameterIDModule<RDMModulationFrequency, RDMModulationFrequencyDescription>
+public sealed class ModulationFrequencyModule : AbstractSelectionParameterIDModule<RDMModulationFrequency, RDMModulationFrequencyDescription>, IModulationFrequencyModule
 {
     private const string _moduleName = "ModulationFrequency";
     private const string _moduleDisplayName = "Modulation Frequency";
@@ -46,6 +47,21 @@ public sealed class ModulationFrequencyModule : AbstractSelectionParameterIDModu
     protected override byte CurrentIdOf(RDMModulationFrequency response) => response.ModulationFrequencyId;
     protected override byte CountOf(RDMModulationFrequency response) => response.ModulationFrequencys;
     protected override RDMModulationFrequency CreateResponse(byte currentId, byte count) => new RDMModulationFrequency(currentId, count);
+
+    /// <summary>The frequency of the description, else the one in its text.</summary>
+    public double? Frequency
+    {
+        get
+        {
+            if (CurrentId is not byte id)
+                return null;
+            if (ParentDevice?.TryGetParameterValue(ERDM_Parameter.MODULATION_FREQUENCY_DESCRIPTION, out object value) == true
+                && value is ConcurrentDictionary<object, object> descriptions
+                && descriptions.TryGetValue(id, out object description) && description is RDMModulationFrequencyDescription { Frequency: uint hertz })
+                return hertz;
+            return IdDescriptionPair.TryGetValue(id, out string text) ? IModulationFrequencyModule.HertzOf(text) : null;
+        }
+    }
 
     /// <summary>Selects the entry; on a remote device <c>true</c> when the device accepted it.</summary>
     /// <exception cref="System.ArgumentOutOfRangeException">The device has no such entry.</exception>

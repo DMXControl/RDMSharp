@@ -92,6 +92,7 @@ public sealed class StatusMessagesModule : AbstractParameterIDModule
     public const int MAX_ENTRIES = 200;
 
     private readonly ConcurrentDictionary<(ushort SubDevice, ushort Id), StatusMessageEntry> entries = new();
+    private readonly object entriesLock = new object();
     private readonly ConcurrentDictionary<ushort, string> statusIdDescriptions = new();
 
     /// <summary>
@@ -114,13 +115,17 @@ public sealed class StatusMessagesModule : AbstractParameterIDModule
     {
         var key = (message.SubDeviceId, message.StatusMessage);
         var text = describe(message);
-        entries.AddOrUpdate(key,
-            _ => new StatusMessageEntry(message, text, now, now),
-            (_, old) => new StatusMessageEntry(message, text, old.FirstSeen, now));
-        while (entries.Count > MAX_ENTRIES)
+        // the regular polling and RequestMessages can bring messages at the same time
+        lock (entriesLock)
         {
-            var oldest = entries.OrderBy(e => e.Value.LastSeen).First().Key;
-            entries.TryRemove(oldest, out _);
+            entries.AddOrUpdate(key,
+                _ => new StatusMessageEntry(message, text, now, now),
+                (_, old) => new StatusMessageEntry(message, text, old.FirstSeen, now));
+            while (entries.Count > MAX_ENTRIES)
+            {
+                var oldest = entries.OrderBy(e => e.Value.LastSeen).First().Key;
+                entries.TryRemove(oldest, out _);
+            }
         }
         if (isManufacturerSpecific(message.StatusMessage) && !statusIdDescriptions.ContainsKey(message.StatusMessage))
             _ = Task.Run(() => requestStatusIdDescription(message.StatusMessage));
@@ -148,8 +153,9 @@ public sealed class StatusMessagesModule : AbstractParameterIDModule
             if (await ParentRemoteDevice.RequestParameterWithPayload(ERDM_Command.GET_COMMAND, ERDM_Parameter.STATUS_ID_DESCRIPTION, id) is not string text)
                 return;
             statusIdDescriptions[id] = text;
-            foreach (var entry in entries.Where(e => e.Key.Id == id).ToList())
-                entries[entry.Key] = new StatusMessageEntry(
+            lock (entriesLock)
+                foreach (var entry in entries.Where(e => e.Key.Id == id).ToList())
+                    entries[entry.Key] = new StatusMessageEntry(
                     new RDMStatusMessage(entry.Value.SubDeviceId, entry.Value.Cleared ? entry.Value.Type | ERDM_Status.CLEARED : entry.Value.Type, (ERDM_StatusMessage)id, entry.Value.DataValue1, entry.Value.DataValue2),
                     text, entry.Value.FirstSeen, entry.Value.LastSeen);
             OnPropertyChanged(nameof(Entries));
@@ -163,7 +169,8 @@ public sealed class StatusMessagesModule : AbstractParameterIDModule
     /// <summary>Forgets the collected messages of the remote device (the device keeps its own).</summary>
     public void ClearEntries()
     {
-        entries.Clear();
+        lock (entriesLock)
+            entries.Clear();
         OnPropertyChanged(nameof(Entries));
     }
 

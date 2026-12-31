@@ -260,9 +260,14 @@ internal class ExtensionsManager
         if (!this.TryGetModulesExtensions((EManufacturer)device.UID.ManufacturerID, out IReadOnlyCollection<IModulesExtension> modulesExtensionsResult))
             return false;
         ERDM_Parameter[] supportedParameters;
+        ushort deviceModelId;
+        uint softwareVersionId;
         try
         {
             supportedParameters = device.DeviceModel.GetSupportedParameters().Select(spm => spm.Parameter).ToArray();
+            var info = device.DeviceInfo ?? device.DeviceModel.DeviceInfo;
+            deviceModelId = info.DeviceModelId;
+            softwareVersionId = info.SoftwareVersionId;
         }
         catch (Exception e)
         {
@@ -274,7 +279,7 @@ internal class ExtensionsManager
         {
             try
             {
-                if (modulesExtension.TryGetModules(supportedParameters, out IReadOnlyCollection<Type> modulTypes))
+                if (modulesExtension.TryGetModules(supportedParameters, deviceModelId, softwareVersionId, out IReadOnlyCollection<Type> modulTypes))
                     foreach (var modulType in modulTypes)
                         if (existingTypes?.Contains(modulType) != true && modulesExtension.TryCreateModuleInstance(modulType, device, out IParameterIDModule moduleInstance))
                             result.Add(moduleInstance);

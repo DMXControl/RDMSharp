@@ -81,7 +81,7 @@ public class TestModulesCreatedOnce
     {
         public override string Key => "TestCountingModulesExtension";
         public override EManufacturer Manufacturer => (EManufacturer)MANUFACTURER;
-        public override bool TryGetModules(ERDM_Parameter[] parameters, out IReadOnlyCollection<Type> modules)
+        public override bool TryGetModules(ERDM_Parameter[] parameters, ushort deviceModelId, uint softwareVersionId, out IReadOnlyCollection<Type> modules)
         {
             modules = new[] { typeof(CountingModule) };
             return true;

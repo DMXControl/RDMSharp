@@ -2,7 +2,7 @@
 
 namespace RDMSharp.RDM.Device.Module;
 
-public sealed class PanInvertModule : AbstractSimpleBooleanParameterIDModule
+public sealed class PanInvertModule : AbstractSimpleBooleanParameterIDModule, IPanInvertModule
 {
     private const string _moduleName = "PanInvert";
     private const string _moduleDisplayName = "Pan Invert";

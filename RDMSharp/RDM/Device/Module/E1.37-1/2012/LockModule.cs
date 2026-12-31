@@ -20,7 +20,7 @@ namespace RDMSharp.RDM.Device.Module;
 /// and the module shows the new value once the device accepted it.</item>
 /// </list>
 /// </summary>
-public sealed class LockModule : AbstractParameterIDModule, IWriteProtection
+public sealed class LockModule : AbstractParameterIDModule, IWriteProtection, ILockModule
 {
     private readonly SemaphoreSlim semaphoreSlimLockPin = new SemaphoreSlim(1);
     private readonly SemaphoreSlim semaphoreSlimLockState = new SemaphoreSlim(1);
@@ -39,6 +39,8 @@ public sealed class LockModule : AbstractParameterIDModule, IWriteProtection
     private const ushort MAX_LOCK_PIN = 9999;
 
     public override string DisplayName => _moduleDisplayName;
+    /// <summary>A lock state other than unlocked is active.</summary>
+    public bool? IsLocked => LockState is byte state ? state != 0 : null;
 
     private ushort? lockPin;
     /// <summary>

@@ -21,6 +21,15 @@ public abstract class AbstractDMX_xxxx_ModeModule : AbstractParameterIDModule
     private const ushort SCENE_PRESET_PLAYBACK_OFF = 0x0000;
     private const ushort SCENE_PRESET_PLAYBACK_ALL = 0xFFFF;
 
+    /// <summary>The scene the device plays, as text; <c>null</c> until it is known.</summary>
+    protected string SceneText => Mode?.Scene switch
+    {
+        null => null,
+        SCENE_PRESET_PLAYBACK_OFF => "Off",
+        SCENE_PRESET_PLAYBACK_ALL => "All scenes",
+        ushort scene => $"Scene {scene}",
+    };
+
     private readonly ERDM_Parameter _moduleParameter;
     private readonly RDMDMX_xxxx_Mode _initialMode;
 

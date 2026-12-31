@@ -160,6 +160,26 @@ public class PeerToPeerProcess : INotifyPropertyChanged
         Define = MetadataFactory.GetDefine(ParameterBag);
     }
 
+    /// <summary>
+    /// The status messages of an answer in several parts that was not finished (a NACK or no answer for a later part), otherwise unset.
+    /// The device tells each message once: those that came are not asked for again, they would be lost with the failed request.
+    /// </summary>
+    public DataTreeBranch ReceivedStatusMessages { get; private set; } = DataTreeBranch.Unset;
+
+    private void keepStatusMessages(byte[] data)
+    {
+        try
+        {
+            var define = MetadataFactory.GetDefine(new ParameterBag(ERDM_Parameter.STATUS_MESSAGES, ParameterBag.ManufacturerID, ParameterBag.DeviceModelID, ParameterBag.SoftwareVersionID));
+            if (define is not null && MetadataFactory.ValidatePayload(define, ECommandDublicate.GetResponse, data, out _) == EPayloadValidation.Valid)
+                ReceivedStatusMessages = MetadataFactory.ParseDataToPayload(define, ECommandDublicate.GetResponse, data);
+        }
+        catch (Exception e)
+        {
+            Logger?.LogError(e);
+        }
+    }
+
     public async Task Run(AsyncRDMRequestHelper asyncRDMRequestHelper = null)
     {
         asyncRDMRequestHelper ??= RDMSharp.Instance.AsyncRDMRequestHelper;
@@ -169,6 +189,9 @@ public class PeerToPeerProcess : INotifyPropertyChanged
             return;
         await SemaphoreSlim.WaitAsync();
         State = EPeerToPeerProcessState.Running;
+        bool locked = false;
+        List<byte> bytes = null;
+        ERDM_Parameter? partsOf = null;
         // strings of the request and of the response in UTF-8 if the controller says so (the device understands it, see AbstractRDMCache)
         using var unicodeScope = Metadata.JSON.OneOfTypes.StringType.UnicodeScope(ControllerFlags.HasFlag(ERDM_ControllerFlags.Unicode));
         try
@@ -193,7 +216,7 @@ public class PeerToPeerProcess : INotifyPropertyChanged
                 ParameterData = parameterData,
                 ControllerFlags_or_MessageCounter = (byte)ControllerFlags
             };
-            List<byte> bytes = new List<byte>();
+            bytes = new List<byte>();
             bool done = false;
             int counter = 0;
             int ackTimerCounter = 0;
@@ -202,7 +225,10 @@ public class PeerToPeerProcess : INotifyPropertyChanged
                 // One request at a time to a device. The lock is released whatever happens in between (an exception of a handler, a return),
                 // and only if it is held: a wait that timed out goes on without the lock, it has nothing to release.
                 // The wait outlasts one request that runs into its timeout, else the next one is sent while the device still answers.
-                bool locked = await RDMSharp.Instance.lockTransaktion(UID, TransactionLockTimeout);
+                // It is kept until the last part of an answer in several parts (ACK_OVERFLOW): another request in between ends the answer.
+                if (!locked)
+                    locked = await RDMSharp.Instance.lockTransaktion(UID, TransactionLockTimeout);
+                bool moreParts = false;
                 RequestResponseHistoryEntry historyEntry;
                 RequestResult responseResult;
                 try
@@ -219,11 +245,15 @@ public class PeerToPeerProcess : INotifyPropertyChanged
                     OnRequestResponseHistoryAdded?.Invoke(this, historyEntry);
 
                     responseResult = await asyncRDMRequestHelper.RequestMessage(request);
+                    moreParts = responseResult.Success && responseResult.Response?.ResponseType == ERDM_ResponseType.ACK_OVERFLOW;
                 }
                 finally
                 {
-                    if (locked)
+                    if (locked && !moreParts)
+                    {
+                        locked = false;
                         RDMSharp.Instance.unlockTransaktion(UID);
+                    }
                 }
 
                 if (responseResult.Timeout)
@@ -327,6 +357,7 @@ public class PeerToPeerProcess : INotifyPropertyChanged
                         return;
                     case ERDM_ResponseType.ACK_OVERFLOW:
                         bytes.AddRange(response.ParameterData);
+                        partsOf = response.Parameter;
                         continue;
 
                 }
@@ -380,6 +411,10 @@ public class PeerToPeerProcess : INotifyPropertyChanged
         }
         finally
         {
+            if (locked)
+                RDMSharp.Instance.unlockTransaktion(UID);
+            if (State == EPeerToPeerProcessState.Failed && partsOf == ERDM_Parameter.STATUS_MESSAGES && bytes is { Count: > 0 })
+                keepStatusMessages(bytes.ToArray());
             var last = requestResponseHistory.LastOrDefault();
             if (last is not null)
                 if (last.State is null)

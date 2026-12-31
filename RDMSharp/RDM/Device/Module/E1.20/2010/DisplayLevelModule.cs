@@ -7,7 +7,7 @@ namespace RDMSharp.RDM.Device.Module;
 /// 0x00 = display off, 0xFF = full, values in between are a relative intensity.
 /// A device without relative intensity interprets any non-zero value as on.
 /// </summary>
-public sealed class DisplayLevelModule : AbstractSimpleNumericParameterIDModule<byte>
+public sealed class DisplayLevelModule : AbstractSimpleNumericParameterIDModule<byte>, IDisplayLevelModule
 {
     private const string _moduleName = "DisplayLevel";
     private const string _moduleDisplayName = "Display Level";
@@ -16,6 +16,7 @@ public sealed class DisplayLevelModule : AbstractSimpleNumericParameterIDModule<
     public const byte Full = 0xFF;
 
     public sealed override string DisplayName => _moduleDisplayName;
+    public double? DisplayLevelPercent => DisplayLevel is byte level ? level * 100.0 / Full : null;
 
     public byte? DisplayLevel
     {

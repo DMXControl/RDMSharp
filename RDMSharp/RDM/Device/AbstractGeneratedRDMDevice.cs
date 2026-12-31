@@ -528,6 +528,9 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
         {
             var controllerCache = getControllerCommunicationCache(rdmMessage.SourceUID);
             controllerCache.Seen();
+            // any other request ends an answer of several parts (E1.20 6.3.2); the messages not told so far are told with the next one
+            if (rdmMessage.Parameter != ERDM_Parameter.QUEUED_MESSAGE || rdmMessage.Command != ERDM_Command.GET_COMMAND)
+                controllerCache.StatusMessagesToContinue = null;
             if (rdmMessage.Command == ERDM_Command.DISCOVERY_COMMAND)
             {
                 switch (rdmMessage.Parameter)
@@ -705,13 +708,14 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
                         goto FAIL;
                     }
 
-                    if (controllerCache.ParameterUpdatedBag.IsEmpty)
+                    // the next part of status messages comes before everything else that is queued: the controller puts the parts together
+                    if (controllerCache.StatusMessagesToContinue == statusCode || controllerCache.ParameterUpdatedBag.IsEmpty)
                     {
                         response = new RDMMessage
                         {
                             Parameter = ERDM_Parameter.STATUS_MESSAGES,
                             Command = ERDM_Command.GET_COMMAND_RESPONSE,
-                            ControllerFlags_or_MessageCounter = 0
+                            ControllerFlags_or_MessageCounter = (byte)Math.Min(controllerCache.ParameterUpdatedBag.Count, byte.MaxValue)
                         };
                         if (statusMessageModule is not null)
                             fillRDMMessageWithStatusMessageData(controllerCache, statusCode, ref response);
@@ -1096,6 +1100,7 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
     /// </summary>
     private void fillRDMMessageWithStatusMessageData(ControllerCommunicationCache controllerCache, ERDM_Status statusCode, ref RDMMessage rdmMessage)
     {
+        controllerCache.StatusMessagesToContinue = null;
         if (statusCode == ERDM_Status.NONE)
             return;
 
@@ -1113,7 +1118,10 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
             controllerCache.SetStatusMessageDelivered(m.SubDevice, m.Key, m.Message);
         }
         if (pending.Count > sent.Count)
+        {
             rdmMessage.PortID_or_Responsetype = (byte)ERDM_ResponseType.ACK_OVERFLOW;
+            controllerCache.StatusMessagesToContinue = statusCode;
+        }
         rdmMessage.ParameterData = data.ToArray();
 
         static bool matchStausCode(ERDM_Status statusCode, RDMStatusMessage statusMessage)
@@ -1142,7 +1150,11 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
             if (messages is null)
                 continue;
             var threshold = device.Subdevice.IsRoot ? null : device.Modules.OfType<SubDeviceStatusReportThresholdModule>().FirstOrDefault();
-            foreach (var pair in messages.OrderBy(p => p.Key))
+            // messages can be added meanwhile: sorting the dictionary itself fails then (it copies as many as there were before)
+            var snapshot = new List<KeyValuePair<int, RDMStatusMessage>>();
+            foreach (var pair in messages)
+                snapshot.Add(pair);
+            foreach (var pair in snapshot.OrderBy(p => p.Key))
             {
                 if (pair.Value is null || pair.Value.EStatusType == ERDM_Status.GET_LAST_MESSAGE)
                     continue;
@@ -1236,6 +1248,9 @@ public abstract class AbstractGeneratedRDMDevice : AbstractRDMDevice
         private RDMMessage lastSendRDMMessageResponse;
 
         internal ConcurrentQueue<ParameterUpdatedBag> ParameterUpdatedBag = new ConcurrentQueue<ParameterUpdatedBag>();
+
+        /// <summary>The last answer was a part of the status messages from this type on, more follow (ACK_OVERFLOW); otherwise null.</summary>
+        internal ERDM_Status? StatusMessagesToContinue;
 
         public ControllerCommunicationCache(UID uid)
         {

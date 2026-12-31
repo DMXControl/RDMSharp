@@ -9,8 +9,9 @@ namespace RDMSharp.RDM.Device.Module;
 /// A parameter of a manufacturer that is one of a few numbered choices (one byte), with a second parameter that gives the text of
 /// every choice by its number (e.g. a curve and its descriptions). The value of the device and the texts come by themselves, in any
 /// order; a choice of the user (<see cref="CurrentId"/>) is sent to the device, a value of the device is not sent back.
+/// Until the device gives its texts (some firmware does not have the second parameter) the labels of the define are used.
 /// </summary>
-public abstract class AbstractIdDescriptionModule : AbstractParameterIDModule
+public abstract class AbstractIdDescriptionModule : AbstractParameterIDModule, ISelectionModule
 {
     private readonly ERDM_Parameter valueParameter;
     private readonly ERDM_Parameter descriptionParameter;
@@ -21,6 +22,12 @@ public abstract class AbstractIdDescriptionModule : AbstractParameterIDModule
     {
         this.valueParameter = valueParameter;
         this.descriptionParameter = descriptionParameter;
+        if (remoteDevice is null)
+            return;
+        var labels = new Dictionary<byte, string>(AbstractChoiceModule.LabelsOf(remoteDevice, valueParameter));
+        lock (sync)
+            if (!textsOfDevice)
+                idDescriptionPair = labels;
     }
 
     private byte? currentId;
@@ -55,7 +62,7 @@ public abstract class AbstractIdDescriptionModule : AbstractParameterIDModule
     }
 
     private byte? count;
-    /// <summary>The number of choices with a text (null until the first text came).</summary>
+    /// <summary>The number of choices the device gave a text for (null until the first text came).</summary>
     public byte? Count
     {
         get => count;
@@ -69,7 +76,8 @@ public abstract class AbstractIdDescriptionModule : AbstractParameterIDModule
     }
 
     private Dictionary<byte, string> idDescriptionPair = new Dictionary<byte, string>();
-    /// <summary>The text of every choice by its number (a copy: it is replaced when a text comes).</summary>
+    private bool textsOfDevice;
+    /// <summary>The text of every choice by its number (a copy: it is replaced when a text comes). The first text of the device replaces all labels of the define.</summary>
     public IReadOnlyDictionary<byte, string> IdDescriptionPair => idDescriptionPair;
 
     protected override void ParameterChanged(ERDM_Parameter parameter, object newValue, object index)
@@ -106,22 +114,25 @@ public abstract class AbstractIdDescriptionModule : AbstractParameterIDModule
         string text = description.Description ?? string.Empty;
         lock (sync)
         {
-            if (idDescriptionPair.TryGetValue(id, out string known) && known == text)
+            if (textsOfDevice && idDescriptionPair.TryGetValue(id, out string known) && known == text)
                 return;
             // a new dictionary: a reader that goes through the old one is not disturbed
-            idDescriptionPair = new Dictionary<byte, string>(idDescriptionPair) { [id] = text };
+            idDescriptionPair = textsOfDevice
+                ? new Dictionary<byte, string>(idDescriptionPair) { [id] = text }
+                : new Dictionary<byte, string> { [id] = text };
+            textsOfDevice = true;
         }
         Count = (byte)idDescriptionPair.Count;
         OnPropertyChanged(nameof(IdDescriptionPair));
     }
 
-    /// <summary>Sends the choice to the device. A number the texts of the device do not know is refused (without texts every number is sent).</summary>
+    /// <summary>Sends the choice to the device. A number the texts of the device do not know is refused (without texts of the device every number is sent).</summary>
     public async Task<bool> SetValueAsync(byte id)
     {
         if (ParentRemoteDevice is null)
             return true;
         var known = IdDescriptionPair;
-        if (known.Count != 0 && !known.ContainsKey(id))
+        if (textsOfDevice && !known.ContainsKey(id))
             throw new ArgumentOutOfRangeException(nameof(id), $"No {DisplayName} found with ID: {id}");
         return await ParentRemoteDevice.SetParameter(valueParameter, id);
     }

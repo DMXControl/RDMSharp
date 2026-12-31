@@ -6,13 +6,14 @@ namespace RDMSharp.RDM.Device.Module;
 /// DMX_FAIL_MODE (E1.37-1 3.4): behavior of the device when the DMX512 control signal is lost.
 /// Infinite Loss of Signal Delay and infinite Hold Time are allowed, if PRESET_INFO reports them as supported.
 /// </summary>
-public sealed class DMXFailModeModule : AbstractDMX_xxxx_ModeModule
+public sealed class DMXFailModeModule : AbstractDMX_xxxx_ModeModule, IDMXFailModeModule
 {
     private const string _moduleName = "DMXFailMode";
     private const string _moduleDisplayName = "DMX512 Fail Mode";
     private const ERDM_Parameter _moduleParameter = ERDM_Parameter.DMX_FAIL_MODE;
 
     public override string DisplayName => _moduleDisplayName;
+    string IDMXFailModeModule.FailMode => SceneText;
 
     public DMXFailModeModule(RDMDMX_xxxx_Mode initialMode = null) : base(
         initialMode,

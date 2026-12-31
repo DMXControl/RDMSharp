@@ -12,7 +12,7 @@ public sealed class ModulesExtension : AbstractModulesExtension
     public sealed override string Key => _key;
     public sealed override EManufacturer Manufacturer => _manufacturer;
 
-    public sealed override bool TryGetModules(ERDM_Parameter[] parameters, out IReadOnlyCollection<Type> modules)
+    public sealed override bool TryGetModules(ERDM_Parameter[] parameters, ushort deviceModelId, uint softwareVersionId, out IReadOnlyCollection<Type> modules)
     {
         var _modules = new List<Type>();
 

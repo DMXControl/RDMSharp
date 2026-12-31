@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 namespace RDMSharp.RDM.Device.Module;
 
 /// <summary>CURVE (E1.37-1 4.6): the dimmer curve, selected from the curves of the device.</summary>
-public sealed class CurveModule : AbstractSelectionParameterIDModule<RDMCurve, RDMCurveDescription>
+public sealed class CurveModule : AbstractSelectionParameterIDModule<RDMCurve, RDMCurveDescription>, ICurveModule
 {
     private const string _moduleName = "Curve";
     private const string _moduleDisplayName = "Curve";

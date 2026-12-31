@@ -293,7 +293,7 @@ public class TestMetadataJsonModule
         Assert.That(RDMSharp.Extensions.ExtensionsManager.Instance.TryGetModulesExtensions(EManufacturer.ESTA, out var extensions), Is.True);
         var modules = new List<Type>();
         foreach (var extension in extensions)
-            if (extension.TryGetModules(new[] { ERDM_Parameter.METADATA_JSON }, out var found))
+            if (extension.TryGetModules(new[] { ERDM_Parameter.METADATA_JSON }, 0, 0, out var found))
                 modules.AddRange(found);
         Assert.That(modules, Does.Contain(typeof(MetadataJsonModule)));
     }

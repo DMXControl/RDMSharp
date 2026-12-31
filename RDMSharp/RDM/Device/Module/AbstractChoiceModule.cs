@@ -3,30 +3,37 @@ using RDMSharp.Metadata.JSON;
 using RDMSharp.PayloadObject;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 
 namespace RDMSharp.RDM.Device.Module;
 
 /// <summary>
-/// A parameter of a manufacturer that is one of a few numbered choices (one byte), without a parameter that gives the texts: they come
+/// A parameter of a manufacturer that is one of a few numbered choices (up to 255, also in a larger field), without a parameter that gives the texts: they come
 /// from the labels of the define (first field of the GET response). With such a parameter see <see cref="AbstractIdDescriptionModule"/>.
 /// The device answers the value alone or, as an <see cref="IRDMPayloadObjectOneOf"/>, the value and the number of values.
 /// A choice of the user is sent to the device; <see cref="CurrentId"/> changes when the device accepted it.
 /// </summary>
-public abstract class AbstractChoiceModule : AbstractParameterIDModule
+public abstract class AbstractChoiceModule : AbstractParameterIDModule, ISelectionModule
 {
     private readonly ERDM_Parameter parameter;
+    /// <summary>The type of the field: the device gets the number with its size.</summary>
+    private readonly Type fieldType;
 
     protected AbstractChoiceModule(AbstractRemoteRDMDevice remoteDevice, string name, ERDM_Parameter parameter) : base(remoteDevice, name, parameter)
     {
         this.parameter = parameter;
-        IdDescriptionPair = labelsOf(remoteDevice, parameter);
+        IdDescriptionPair = labelsOf(remoteDevice, parameter, out fieldType);
         if (remoteDevice.TryGetParameterValue(parameter, out object value))
             fromDevice(value);
     }
 
-    private static IReadOnlyDictionary<byte, string> labelsOf(AbstractRemoteRDMDevice device, ERDM_Parameter parameter)
+    /// <summary>The labels of the define: the texts of the choices by their number (none without a define).</summary>
+    internal static IReadOnlyDictionary<byte, string> LabelsOf(AbstractRemoteRDMDevice device, ERDM_Parameter parameter)
+        => labelsOf(device, parameter, out _);
+
+    private static IReadOnlyDictionary<byte, string> labelsOf(AbstractRemoteRDMDevice device, ERDM_Parameter parameter, out Type fieldType)
     {
         var info = device.DeviceInfo;
         MetadataJSONObjectDefine define = null;
@@ -41,8 +48,22 @@ public abstract class AbstractChoiceModule : AbstractParameterIDModule
         Command? command = null;
         define?.GetCommand(Command.ECommandDublicate.GetResponse, out command);
         var field = command?.SingleField ?? command?.ListOfFields?.FirstOrDefault();
-        var labels = field?.IntegerType_UInt8?.Labels ?? [];
-        return labels.ToDictionary(l => Convert.ToByte(l.Value), l => l.DisplayName ?? l.Name);
+        fieldType = field?.IntegerType_UInt16 is not null ? typeof(ushort) : typeof(byte);
+        var labels = field?.IntegerType_UInt8?.Labels ?? field?.IntegerType_UInt16?.Labels ?? [];
+        string unit = unitOf(field?.IntegerType_UInt8?.Units ?? field?.IntegerType_UInt16?.Units);
+        return labels.Where(l => l.Value is >= byte.MinValue and <= byte.MaxValue).GroupBy(l => (byte)l.Value)
+            .ToDictionary(g => g.Key, g => withUnit(g.First().DisplayName ?? g.First().Name));
+
+        // the unit belongs to labels that are numbers ("1581.18" is "1581.18 Hz"), not to texts like "Off"
+        string withUnit(string label) => unit.Length != 0 && double.TryParse(label, NumberStyles.Float, CultureInfo.InvariantCulture, out _) ? $"{label} {unit}" : label;
+    }
+
+    private static string unitOf(ERDM_SensorUnit? unit)
+    {
+        if (unit is not ERDM_SensorUnit known || known == ERDM_SensorUnit.NONE)
+            return string.Empty;
+        try { return known.GetUnitSymbol() ?? string.Empty; }
+        catch (NotImplementedException) { return string.Empty; } // a unit without a symbol
     }
 
     /// <summary>The text of every choice by its number.</summary>
@@ -81,6 +102,8 @@ public abstract class AbstractChoiceModule : AbstractParameterIDModule
     {
         if (value is byte id)
             show(id);
+        else if (value is ushort and <= byte.MaxValue)
+            show((byte)(ushort)value);
         else if (value is IRDMPayloadObjectOneOf { Index: byte current } choice)
         {
             if (choice.Count is byte values && count != values)
@@ -103,7 +126,11 @@ public abstract class AbstractChoiceModule : AbstractParameterIDModule
     /// <summary>Sends the choice to the device; <c>true</c> when the device accepted it.</summary>
     public async Task<bool> SetValueAsync(byte id)
     {
-        if (!await ParentRemoteDevice.SetParameter(parameter, id))
+        // as an object of its own type: a conditional expression of both would always be the larger one
+        object value = id;
+        if (fieldType == typeof(ushort))
+            value = (ushort)id;
+        if (!await ParentRemoteDevice.SetParameter(parameter, value))
             return false;
         show(id);
         return true;

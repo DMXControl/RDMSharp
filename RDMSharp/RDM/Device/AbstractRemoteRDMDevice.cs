@@ -219,6 +219,8 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
     {
         Logger?.LogDebug($"Remote RDM Device {UID} SubDevice: {Subdevice} initializing.");
         await base.initialize(deviceInfo);
+        if (IsDisposed || IsDisposing)
+            return;
         GlobalTimers.Instance.PresentUpdateTimerElapsed += Instance_PresentUpdateTimerElapsed;
         ParameterValueAdded += AbstractRDMDevice_ParameterValueAdded;
         ParameterValueChanged += AbstractRDMDevice_ParameterValueChanged;
@@ -226,6 +228,12 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
         await requestDeviceInfo(deviceInfo);
         await Task.Delay(100);
         await UpdateModules();
+        if (IsDisposed || IsDisposing)
+        {
+            // disposed meanwhile: maybe before the timer was there
+            GlobalTimers.Instance.PresentUpdateTimerElapsed -= Instance_PresentUpdateTimerElapsed;
+            return;
+        }
         Logger?.LogDebug($"Remote RDM Device {UID} SubDevice: {Subdevice} initialized.");
 
         RDMSharp.Instance.AddRemoteDeviceToCache(this);
@@ -419,12 +427,19 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
     }
     private async Task collectParameters()
     {
+        if (IsDisposed || IsDisposing)
+            return;
         await collectAllParametersOnRoot();
+        if (IsDisposed || IsDisposing)
+            return;
         await scanSubDevices();
         addMissingModules();
         AllDataPulled = true;
         logIdentity();
         GlobalTimers.Instance.ParameterUpdateTimerElapsed += Instance_ParameterUpdateTimerElapsed;
+        // disposed while it was read: a device nobody has any more would go on asking and take the messages, which are told only once, from its successor
+        if (IsDisposed || IsDisposing)
+            GlobalTimers.Instance.ParameterUpdateTimerElapsed -= Instance_ParameterUpdateTimerElapsed;
     }
 
     /// <summary>
@@ -466,7 +481,8 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
                 OnPropertyChanged(nameof(Modules));
                 removeSubDevices();
                 unansweredRequests.Clear();
-                while (ParameterUpdatedBag.TryDequeue(out _)) { }
+                lock (parameterUpdatedBagLock)
+                    while (ParameterUpdatedBag.TryDequeue(out _)) { }
                 sensors.Clear();
                 OnPropertyChanged(nameof(Sensors));
                 clearParameterValues();
@@ -606,7 +622,7 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
     protected override async Task OnProcessTimedOut(PeerToPeerProcess process)
     {
         // A SET without an answer says nothing about the support, DEVICE_INFO is the question itself and the queued messages are polled anyway.
-        if (process.Command != ERDM_Command.GET_COMMAND)
+        if (process.Command != ERDM_Command.GET_COMMAND || IsDisposed || IsDisposing)
             return;
         var parameter = process.ParameterBag.PID;
         if (parameter == ERDM_Parameter.DEVICE_INFO || parameter == ERDM_Parameter.QUEUED_MESSAGE || parameter == ERDM_Parameter.STATUS_MESSAGES)
@@ -776,21 +792,27 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
     public void RefreshSoon(params ERDM_Parameter[] parameters)
     {
         var due = new HashSet<ERDM_Parameter>(parameters);
-        var tempQueue = new ConcurrentQueue<ParameterUpdatedBag>();
-        while (ParameterUpdatedBag.TryDequeue(out var item))
+        lock (parameterUpdatedBagLock)
         {
-            if (due.Contains(item.Parameter))
-                tempQueue.Enqueue(new ParameterUpdatedBag(item.Parameter, item.Index, DateTime.MinValue));
-            else
-                tempQueue.Enqueue(item);
+            refreshCount++;
+            foreach (var parameter in due)
+                refreshOfParameter[parameter] = refreshCount;
+            var tempQueue = new ConcurrentQueue<ParameterUpdatedBag>();
+            while (ParameterUpdatedBag.TryDequeue(out var item))
+            {
+                if (due.Contains(item.Parameter))
+                    tempQueue.Enqueue(new ParameterUpdatedBag(item.Parameter, item.Index, DateTime.MinValue));
+                else
+                    tempQueue.Enqueue(item);
+            }
+            // a parameter not read so far (not in the queue): it is read with the next update as well
+            foreach (var parameter in due)
+                if (!tempQueue.Any(b => b.Parameter == parameter))
+                    tempQueue.Enqueue(new ParameterUpdatedBag(parameter, null, DateTime.MinValue));
+            // the due ones first
+            foreach (var item in tempQueue.Where(b => b.Timestamp == DateTime.MinValue).Concat(tempQueue.Where(b => b.Timestamp != DateTime.MinValue)))
+                ParameterUpdatedBag.Enqueue(item);
         }
-        // a parameter not read so far (not in the queue): it is read with the next update as well
-        foreach (var parameter in due)
-            if (!tempQueue.Any(b => b.Parameter == parameter))
-                tempQueue.Enqueue(new ParameterUpdatedBag(parameter, null, DateTime.MinValue));
-        // the due ones first
-        foreach (var item in tempQueue.Where(b => b.Timestamp == DateTime.MinValue).Concat(tempQueue.Where(b => b.Timestamp != DateTime.MinValue)))
-            ParameterUpdatedBag.Enqueue(item);
         updateSoon();
     }
 
@@ -1095,6 +1117,8 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
     private async Task updateParameters()
     {
         var supportedParameters = this.DeviceModel?.GetSupportedNonBlueprintParameters();
+        if (IsDisposed || IsDisposing)
+            return;
         if (supportedParameters is null || Volatile.Read(ref readingAgain) == 1)
             return; // the device is read again from the start
 
@@ -1108,7 +1132,7 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
             await retryUnansweredRequests();
             await requestQueuedMessages();
             var loopDetectionCache = new HashSet<ParameterUpdatedBag>();
-            while (ParameterUpdatedBag.TryPeek(out ParameterUpdatedBag bag))
+            while (!IsDisposed && !IsDisposing && tryPeekParameterUpdatedBag(out ParameterUpdatedBag bag, out int refreshes))
             {
                 TimeSpan updateTime = TimeSpan.FromMilliseconds(GlobalTimers.Instance.NonQueuedUpdateTime);
                 //if (bag.Parameter.GetAttribute<ParameterUpdateTimeAttribute>() is ParameterUpdateTimeAttribute attribute)
@@ -1131,8 +1155,7 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
                 if (!performRequestToDetectIsStillConnected)
                     if (DateTime.UtcNow - bag.Timestamp < updateTime)
                     {
-                        ParameterUpdatedBag.TryDequeue(out _);
-                        ParameterUpdatedBag.Enqueue(bag);
+                        moveToTheEnd(bag);
 
                         loopDetectionCache.Add(bag);
                         continue;
@@ -1151,7 +1174,7 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
                     sw?.Stop();
                     Logger?.LogTrace($"Parameter update for {bag.Parameter} with index {bag.Index} took {sw.ElapsedMilliseconds}ms");
 
-                    UpdateParameterUpdatedBag(bag.Parameter, bag.Index);
+                    UpdateParameterUpdatedBag(bag.Parameter, bag.Index, refreshes);
                 }, cts.Token);
                 await task;
 
@@ -1227,7 +1250,7 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
                         return;
                     }
                 }
-                while (mc != 0);
+                while (mc != 0 && !IsDisposed && !IsDisposing);
                 return;
             }
         }
@@ -1387,22 +1410,55 @@ public abstract class AbstractRemoteRDMDevice : AbstractRDMDevice, IRDMRemoteDev
 
     protected internal override bool isListedOrRequired(ERDM_Parameter parameter) => deviceModel?.isListedOrRequired(parameter) ?? false;
 
-    private void UpdateParameterUpdatedBag(ERDM_Parameter parameter, object index)
+    private readonly object parameterUpdatedBagLock = new object();
+    /// <summary>Counts the calls of <see cref="RefreshSoon"/>, and which one a parameter was marked by last.</summary>
+    private int refreshCount;
+    private readonly Dictionary<ERDM_Parameter, int> refreshOfParameter = new();
+
+    /// <param name="refreshes">How many times <see cref="RefreshSoon"/> was called so far.</param>
+    private bool tryPeekParameterUpdatedBag(out ParameterUpdatedBag bag, out int refreshes)
+    {
+        lock (parameterUpdatedBagLock)
+        {
+            refreshes = refreshCount;
+            return ParameterUpdatedBag.TryPeek(out bag);
+        }
+    }
+    /// <summary>Moves the first entry to the end, if it is still <paramref name="bag"/> (it can be marked as due meanwhile).</summary>
+    private void moveToTheEnd(ParameterUpdatedBag bag)
+    {
+        lock (parameterUpdatedBagLock)
+            if (ParameterUpdatedBag.TryPeek(out var first) && first.Parameter == bag.Parameter && Equals(first.Index, bag.Index) && first.Timestamp == bag.Timestamp)
+            {
+                ParameterUpdatedBag.TryDequeue(out _);
+                ParameterUpdatedBag.Enqueue(bag);
+            }
+    }
+    /// <summary>
+    /// The parameter was read. An entry that is marked to be read again (<see cref="RefreshSoon"/>) stays due, unless it was read by a request
+    /// that started after the mark: an answer that was under way before (e.g. from before a SET) can hold the old value.
+    /// </summary>
+    /// <param name="refreshes">The number of <see cref="RefreshSoon"/> calls when the request started; null if that is not known.</param>
+    private void UpdateParameterUpdatedBag(ERDM_Parameter parameter, object index, int? refreshes = null)
     {
         if (!Constants.BLUEPRINT_MODEL_PARAMETERS.Contains(parameter) && !Constants.BLUEPRINT_MODEL_PERSONALITY_PARAMETERS.Contains(parameter))
         {
-            if (ParameterUpdatedBag.Any(p => p.Parameter == parameter && p.Index == index))
+            lock (parameterUpdatedBagLock)
             {
-                var tempQueue = new ConcurrentQueue<ParameterUpdatedBag>();
+                bool due = false;
+                var tempQueue = new Queue<ParameterUpdatedBag>();
                 while (ParameterUpdatedBag.TryDequeue(out var item))
-                    if (!(item.Parameter.Equals(parameter) && Equals(item.Index, index)))
+                    if (item.Parameter == parameter && Equals(item.Index, index))
+                        due |= item.Timestamp == DateTime.MinValue;
+                    else
                         tempQueue.Enqueue(item);
-
-
                 while (tempQueue.TryDequeue(out var item))
                     ParameterUpdatedBag.Enqueue(item);
+
+                if (due && refreshes.HasValue)
+                    due = refreshOfParameter.TryGetValue(parameter, out int refresh) && refresh > refreshes.Value;
+                ParameterUpdatedBag.Enqueue(due ? new ParameterUpdatedBag(parameter, index, DateTime.MinValue) : new ParameterUpdatedBag(parameter, index));
             }
-            ParameterUpdatedBag.Enqueue(new ParameterUpdatedBag(parameter, index));
         }
     }
 
