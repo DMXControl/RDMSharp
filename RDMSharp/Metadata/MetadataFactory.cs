@@ -530,7 +530,6 @@ public static partial class MetadataFactory
         define.GetCommand(commandType, out Command? cmd);
         if (cmd is null || !cmd.HasValue || cmd.Value.GetIsEmpty())
             return null;
-        data = WithoutCount(parameter, commandType, data);
         if (ValidatePayload(define, commandType, data, out reason) != EPayloadValidation.Valid)
         {
             if (IsNotApplicable(parameter, commandType, data))

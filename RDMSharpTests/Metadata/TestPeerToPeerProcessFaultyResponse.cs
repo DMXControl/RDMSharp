@@ -191,28 +191,6 @@ public class TestPeerToPeerProcessFaultyResponse
         }
     }
 
-    /// <summary>A value with the number of values behind it: only for the registered parameter, only for its answer to a GET.</summary>
-    [Test]
-    public void TestValueWithCount()
-    {
-        const EManufacturer MANUFACTURER = (EManufacturer)0x7FA1;
-        const ERDM_Parameter PARAMETER = (ERDM_Parameter)0x8F32;
-        MetadataFactory.RegisterValueWithCount(MANUFACTURER, PARAMETER);
-        var bag = new ParameterBag(PARAMETER, (ushort)MANUFACTURER);
-        const RDMSharp.Metadata.JSON.Command.ECommandDublicate GET = RDMSharp.Metadata.JSON.Command.ECommandDublicate.GetResponse;
-        using (Assert.EnterMultipleScope())
-        {
-            Assert.That(MetadataFactory.WithoutCount(bag, GET, new byte[] { 1, 3 }), Is.EqualTo(new byte[] { 1 }));
-            Assert.That(MetadataFactory.WithoutCount(bag, GET, new byte[] { 1 }), Is.EqualTo(new byte[] { 1 }));
-            Assert.That(MetadataFactory.WithoutCount(bag, GET, new byte[] { 1, 2, 3 }), Has.Length.EqualTo(3));
-            Assert.That(MetadataFactory.WithoutCount(bag, GET, null!), Is.Null);
-            Assert.That(MetadataFactory.WithoutCount(bag, RDMSharp.Metadata.JSON.Command.ECommandDublicate.SetRequest, new byte[] { 1, 3 }), Has.Length.EqualTo(2));
-            Assert.That(MetadataFactory.WithoutCount(new ParameterBag(PARAMETER, 0x7FA2), GET, new byte[] { 1, 3 }), Has.Length.EqualTo(2));
-            Assert.Throws<ArgumentOutOfRangeException>(() => MetadataFactory.RegisterValueWithCount(MANUFACTURER, ERDM_Parameter.CURVE));
-            Assert.Throws<ArgumentException>(() => MetadataFactory.RegisterValueWithCount(EManufacturer.ESTA, PARAMETER));
-        }
-    }
-
     [Test, MaxTime(10000)]
     public async Task TestFileListWithBytesAfterTheEntries()
     {

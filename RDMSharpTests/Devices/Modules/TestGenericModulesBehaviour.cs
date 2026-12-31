@@ -378,6 +378,35 @@ public class TestGenericModulesBehaviour
         Assert.That(sets.Count(s => s.Parameter == PID_LEVEL), Is.EqualTo(before), "the value the device already has is not sent again");
     }
 
+    private sealed class ChoiceModule(AbstractRemoteRDMDevice device, ERDM_Parameter parameter) : AbstractChoiceModule(device, "VendorChoice", parameter)
+    {
+        public override string DisplayName => "Vendor Choice";
+    }
+
+    [Test, MaxTime(60000)]
+    public async Task TestChoiceWithTheTextsOfTheDefine()
+    {
+        using var device = await VendorDevice.CreateAsync(uid(9));
+        using var choice = new ChoiceModule(device.Remote, PID_MODE);
+        using var unknown = new ChoiceModule(device.Remote, (ERDM_Parameter)0x8FFE);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(choice.IdDescriptionPair, Is.EquivalentTo(new Dictionary<byte, string> { [0] = "Slow", [1] = "Fast" }));
+            Assert.That(choice.CurrentId, Is.EqualTo((byte)1), "the value the device already had");
+            Assert.That(choice.Count, Is.Null, "the device does not tell the number of values");
+            Assert.That(unknown.IdDescriptionPair, Is.Empty, "no define, no texts");
+            Assert.That(unknown.CurrentId, Is.Null);
+        }
+
+        choice.CurrentId = 0;
+        await Wait.UntilAsync(() => choice.CurrentId == 0);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(choice.CurrentId, Is.EqualTo((byte)0));
+            Assert.That(device.Parameters[PID_MODE].Value, Is.EqualTo((byte)0), "the device got the SET");
+        }
+    }
+
     [Test, MaxTime(60000)]
     public async Task TestRemotePerformsTheAction()
     {

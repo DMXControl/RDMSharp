@@ -301,7 +301,6 @@ public class PeerToPeerProcess : INotifyPropertyChanged
                         }
                         else if (Define != null)
                         {
-                            _byteArray = MetadataFactory.WithoutCount(ParameterBag, commandResponse, _byteArray);
                             // the (put together) Parameter Data has to fit the define, otherwise it is not interpreted and the Response stays Unset
                             if (MetadataFactory.ValidatePayload(Define, commandResponse, _byteArray, out string reason) == EPayloadValidation.Valid)
                                 ResponsePayloadObject = MetadataFactory.ParseDataToPayload(Define, commandResponse, _byteArray);
