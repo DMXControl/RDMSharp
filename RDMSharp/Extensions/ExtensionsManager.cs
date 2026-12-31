@@ -205,6 +205,25 @@ internal class ExtensionsManager
         }
     }
 
+    /// <summary>No extension tells that the device does not use the sensor (<see cref="ISupportedParametersExtension.IsSensorInUse"/>).</summary>
+    public bool IsSensorInUse(AbstractRDMDevice device, Sensor sensor)
+    {
+        ensureLoaded(ref supportedParametersExtensionsLoaded, LoadSupportedParametersExtension);
+        foreach (var spe in extensionsFor((EManufacturer)device.UID.ManufacturerID))
+        {
+            try
+            {
+                if (!spe.IsSensorInUse(device, sensor))
+                    return false;
+            }
+            catch (Exception e)
+            {
+                Logger?.LogError(e, $"Error in the supported parameters extension '{spe.Key}'");
+            }
+        }
+        return true;
+    }
+
     private void LoadModulesExtension()
         => loadFromAssemblies<IModulesExtension>(RegisterModulesExtension);
     public void RegisterModulesExtension(IModulesExtension modulesExtension)

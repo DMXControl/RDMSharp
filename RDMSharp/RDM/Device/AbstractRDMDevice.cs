@@ -103,6 +103,17 @@ public abstract class AbstractRDMDevice : AbstractRDMCache, IRDMDevice
     public virtual bool TryGetParameterValue(ERDM_Parameter parameter, out object value)
         => GetAllParameterValues().TryGetValue(parameter, out value);
 
+    /// <summary>
+    /// <c>false</c> while the device does not use what the sensor measures, e.g. the signal of its wireless receiver while it takes its
+    /// DMX from the cable: no reason for a warning. Told by the extension of the manufacturer
+    /// (<see cref="Extensions.ISupportedParametersExtension.IsSensorInUse"/>).
+    /// </summary>
+    public bool IsSensorInUse(Sensor sensor)
+    {
+        ArgumentNullException.ThrowIfNull(sensor);
+        return Extensions.ExtensionsManager.Instance.IsSensorInUse(this, sensor);
+    }
+
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1816:Dispose-Methoden müssen SuppressFinalize aufrufen", Justification = "<Ausstehend>")]
     public new void Dispose()
     {
