@@ -13,6 +13,12 @@ namespace RDMSharpTests
             Console.OutputEncoding = System.Text.Encoding.Default;
         }
 
+        [TestCase(ERDM_StatusMessage.ASC_RXOK, 0x17, "DMX ASC 0x17 received OK.")]
+        [TestCase(ERDM_StatusMessage.ASC_DROPPED, 0xCC, "DMX ASC 0xCC now dropped.")]
+        [TestCase(ERDM_StatusMessage.ASC_DROPPED, 0x00, "DMX ASC 0x00 now dropped.")]
+        public void TestStartCodesInStatusMessagesAreHexadecimal(ERDM_StatusMessage status, int startCode, string expected)
+            => Assert.That(status.GetStatusMessage((short)startCode), Is.EqualTo(expected));
+
         [Test]
         public void TestStatusMessages()
         {

@@ -90,9 +90,9 @@ namespace RDMSharp
         #region https://tsp.esta.org/tsp/working_groups/CP/RDMextras.html Additions
         [StatusMessageAttribute("Proxy Drop: PID {0} at Transaction Number {1}.", StatusMessageAttribute.EDataValueFormat.ParameterID, StatusMessageAttribute.EDataValueFormat.DecimalNumber)]
         PROXY_BROADCAST_DROPPED = 0x0070,
-        [StatusMessageAttribute("DMX ASC {0} received OK.", StatusMessageAttribute.EDataValueFormat.DecimalNumber)]
+        [StatusMessageAttribute("DMX ASC {0} received OK.", StatusMessageAttribute.EDataValueFormat.StartCode)]
         ASC_RXOK = 0x0071,
-        [StatusMessageAttribute("DMX ASC {0} received dropped.", StatusMessageAttribute.EDataValueFormat.DecimalNumber)]
+        [StatusMessageAttribute("DMX ASC {0} now dropped.", StatusMessageAttribute.EDataValueFormat.StartCode)]
         ASC_DROPPED = 0x0072,
         #endregion
 
@@ -115,7 +115,9 @@ namespace RDMSharp
             NotUsed,
             DecimalNumber,
             SlotLabelCode,
-            ParameterID
+            ParameterID,
+            /// <summary>An Alternate START Code, shown as hexadecimal number (e.g. 0x17).</summary>
+            StartCode
         }
         public readonly string Message;
         public readonly EDataValueFormat DataValue1 = EDataValueFormat.NotUsed;
@@ -160,6 +162,8 @@ namespace RDMSharp
                     return SlotLabelCode(s);
                 case EDataValueFormat.ParameterID:
                     return ParameterID(s);
+                case EDataValueFormat.StartCode:
+                    return $"0x{(ushort)s:X2}";
                 case EDataValueFormat.DecimalNumber:
                 default:
                     return DecimalNumber(s).ToString();
