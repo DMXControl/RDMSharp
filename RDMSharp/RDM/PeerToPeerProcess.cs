@@ -323,7 +323,12 @@ public class PeerToPeerProcess : INotifyPropertyChanged
                         }
                         global::RDMSharp.Metadata.JSON.Command? definedResponse = null;
                         Define?.GetCommand(commandResponse, out definedResponse);
-                        if (Define != null && definedResponse is null)
+                        if (Command == ERDM_Command.GET_COMMAND && response.Command == ERDM_Command.SET_COMMAND_RESPONSE && _byteArray.Length == 0)
+                        {
+                            // a queued message that only acknowledges a SET: it carries no value, not an empty one (a text would be emptied)
+                            Logger?.LogDebug($"Response of {UID} SubDevice: {SubDevice} Parameter: {ParameterBag.PID} ({Command}) is the acknowledge of a SET, without a value");
+                        }
+                        else if (Define != null && definedResponse is null)
                         {
                             // the define has no such response (e.g. a device answers a GET of a parameter its define only knows a SET of):
                             // nothing to interpret it with, the Response stays Unset

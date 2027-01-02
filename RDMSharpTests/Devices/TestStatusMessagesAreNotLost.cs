@@ -156,6 +156,49 @@ public class TestStatusMessagesAreNotLost
         }
     }
 
+    /// <summary>
+    /// A queued message can be the acknowledge of a SET, without data: the value of the parameter is not known by it. The queued answer to a
+    /// GET (or a SET with a value) is the value, also an empty text.
+    /// </summary>
+    [Test, MaxTime(20000)]
+    [TestCase(ERDM_Command.SET_COMMAND_RESPONSE, null, null)]
+    [TestCase(ERDM_Command.SET_COMMAND_RESPONSE, "New", "New")]
+    [TestCase(ERDM_Command.GET_COMMAND_RESPONSE, "", "")]
+    [TestCase(ERDM_Command.GET_COMMAND_RESPONSE, "New", "New")]
+    public async Task TestQueuedAcknowledgeOfASetIsNoValue(ERDM_Command command, string? label, string? expected)
+    {
+        var uid = new UID(0x7B8C, 0x0007);
+        AsyncRDMRequestHelper? helper = null;
+        helper = new AsyncRDMRequestHelper(message =>
+        {
+            helper!.ReceiveMessage(new RDMMessage
+            {
+                Parameter = ERDM_Parameter.DEVICE_LABEL,
+                Command = command,
+                SourceUID = message.DestUID,
+                DestUID = message.SourceUID,
+                SubDevice = message.SubDevice,
+                TransactionCounter = message.TransactionCounter,
+                ParameterData = System.Text.Encoding.ASCII.GetBytes(label ?? string.Empty)
+            });
+            return Task.CompletedTask;
+        });
+        using (helper)
+        {
+            var bag = new ParameterBag(ERDM_Parameter.QUEUED_MESSAGE);
+            var process = new PeerToPeerProcess(ERDM_Command.GET_COMMAND, uid, SubDevice.Root, bag, DataTreeBranch.FromObject(ERDM_Status.ADVISORY, null, bag, ERDM_Command.GET_COMMAND));
+            await process.Run(helper);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(process.State, Is.EqualTo(PeerToPeerProcess.EPeerToPeerProcessState.Finished));
+                Assert.That(process.ParameterBag.PID, Is.EqualTo(ERDM_Parameter.DEVICE_LABEL));
+                Assert.That(process.ResponsePayloadObject.IsUnset, Is.EqualTo(expected is null));
+                Assert.That(process.ResponsePayloadObject.ParsedObject, Is.EqualTo(expected));
+            }
+        }
+    }
+
     /// <summary>The parts of an answer belong together: no other request to the device goes in between.</summary>
     [Test, MaxTime(20000)]
     public async Task TestNoOtherRequestBetweenTheParts()
